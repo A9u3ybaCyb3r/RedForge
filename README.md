@@ -1,201 +1,146 @@
-# PentestKit
+# pentestkit
 
-An interactive, categorized tool installer for Kali Linux and Parrot Security. Menu-driven, safe to re-run, shows what's already installed before it does anything, and covers the full workflow: OSINT, web app testing, AD attacks, privesc, C2 (built around Sliver), pivoting, phishing, cloud (AWS), and OPSEC.
+Interactive, categorized red team tool installer for Kali Linux and Parrot
+Security. Wraps `apt`/`pipx`/`git clone` installs behind one menu-driven or
+scriptable CLI, with an install-state check for every tool so nothing gets
+reinstalled by accident.
 
-**87 tools across 14 categories.** For the internal architecture and a full cookbook on adding new tools, see [`DOCUMENTATION.md`](./DOCUMENTATION.md).
-
-> For authorized penetration testing and red team engagements only.
-
----
+Companion to `pimpmypentest` (hostname/user identity setup for a fresh VM) —
+that stays a separate script since identity setup is a one-time flow.
+`pentestkit shell` is a self-contained copy of pimpmypentest's shell setup,
+so running it from either script is interchangeable.
 
 ## Requirements
 
-- Kali Linux or Parrot Security (Debian-based — other distros will run with a warning)
-- `bash`, `sudo`
-- Internet access (most tools install via `apt`, `pipx`, `go install`, or `git clone`)
+- Kali Linux or Parrot Security (Debian-based — other Debian derivatives will
+  work too, with a warning banner)
+- bash, sudo
+- `apt-get` reachable (the script never runs `apt update` itself — run
+  `sudo apt update && sudo apt upgrade` yourself first)
 
-## Quick start
+## Usage
 
-```bash
-chmod +x pentestkit
-./pentestkit                  # interactive menu
-./pentestkit --dry-run        # interactive menu, prints commands without running them
-./pentestkit list             # list every category and tool, with install status
-./pentestkit install ad       # install every tool in a category
-./pentestkit install ad netexec   # install a single tool
-./pentestkit install-all      # install everything, every category
-./pentestkit shell            # set up an Exegol-style zsh (autosuggestions, fzf, history tuning, prompt)
+```
+./pentestkit                      # interactive menu
+./pentestkit list                 # show every tool + install status, by category
+./pentestkit install <category>   # install every tool in a category
+./pentestkit install <cat> <tool> # install one specific tool
+./pentestkit install-all          # install everything, every category
+./pentestkit shell                # set up the Exegol-style zsh environment
+./pentestkit shell restore        # roll ~/.zshrc back to a pre-change backup
+./pentestkit --dry-run ...        # print what would run without executing it
 ```
 
-Always dry-run first if you're unsure what a category or `install-all` will do — it prints every command it would run without executing anything.
+`--dry-run` can be combined with any of the above (e.g.
+`./pentestkit --dry-run install-all`) to preview every command before it
+touches the system.
 
-## What it does
+## Categories
 
-- **Installed-status detection** — every tool shows `✓ installed` or `○ not installed` before you commit to anything, in both the menu and `list`/dry-run output. Category and "install everything" prompts show a pre-flight count (`N/M already installed`).
-- **Distro + environment detection** — detects Kali vs. Parrot vs. other Debian-based distros, and detects bare metal vs. VM (VMware/VirtualBox/QEMU-KVM) via `systemd-detect-virt`, shown under the banner on every run.
-- **System Optimization category** — installs the matching hypervisor guest-tools package automatically (no-op on bare metal), disables screen-lock/suspend on GNOME or XFCE for long engagement sessions, and silences the PC speaker.
-- **`shell` command** — a self-contained Exegol-style zsh setup (autosuggestions, syntax highlighting, tuned history, custom prompt). Checks whether it's already configured and offers to refresh instead of duplicating config. Uses the same managed `~/.zshrc` blocks as the companion `pimpmypentest` script, so either one is safe to run without conflicting with the other.
-- **Dry-run mode** (`--dry-run`) — walks the entire flow (menu, category installs, `shell`) and prints every command it would run, without executing or writing anything.
-- **Tools directory** — anything downloaded, cloned, or built lands under `~/Desktop/Tools`, organized into subfolders by use case (`windows-bins/`, `shells/`, `windows-scripts/`, and a per-tool folder for git clones).
+Run `./pentestkit list` for the live, current tool list with install status —
+the table below is just the category map (it will drift out of date faster
+than the script itself, which is the source of truth).
 
-## Commands reference
-
-| Command | What it does |
+| Key | Category |
 |---|---|
-| `./pentestkit` | Interactive menu |
-| `./pentestkit --dry-run` | Interactive menu, no commands actually run |
-| `./pentestkit list` | List all categories and tools with install status |
-| `./pentestkit install <category>` | Install every tool in a category |
-| `./pentestkit install <category> <tool>` | Install a single tool |
-| `./pentestkit install-all` | Install everything, every category |
-| `./pentestkit shell` | Configure the Exegol-style zsh setup |
-| `./pentestkit help` | Usage + category list |
+| `osint` | OSINT |
+| `webapp` | Web App Pentesting |
+| `phishing` | Phishing |
+| `ad` | Active Directory Tools |
+| `privesc` | Privilege Escalation |
+| `c2` | Command & Control / Shells |
+| `pivot` | Pivoting & Tunneling |
+| `recon` | Reconnaissance & Scanning |
+| `web` | Web & File Transfer |
+| `winpostex` | Windows Post-Exploitation Binaries |
+| `cloud` | Cloud (AWS) |
+| `opsec` | OPSEC |
+| `system` | System & Quality of Life |
+| `optimize` | System Optimization (VM/Bare-Metal) |
 
-## Tool inventory
+Each tool is installed by whichever method fits it best — `apt`, `pipx`,
+or a `git clone` into `~/Desktop/Tools/<tool>` — and each has its own
+already-installed check, so re-running `install-all` only touches what's
+missing.
 
-### OSINT
-| Tool | What it's for |
-|---|---|
-| theHarvester | Email/subdomain/employee-name recon aggregator across search engines and public APIs |
-| SpiderFoot | Automated OSINT with 200+ modules and a local web UI for pivoting through results |
-| Amass | OWASP subdomain enumeration and external attack-surface mapping |
-| Sherlock | Username enumeration across hundreds of social platforms |
-| Maigret | Deeper username OSINT than Sherlock — 200+ sites plus profile-detail parsing/report generation |
-| GHunt | Google account OSINT — Gaia ID resolution, Calendar, Maps reviews, and other exposed Google account artifacts |
-| Recon-ng | Modular web recon framework — Metasploit-style workspace with dozens of API-backed recon modules |
-| dnsrecon | DNS enumeration — records, zone transfers, subdomain brute-forcing, SRV/reverse lookups |
-| Sublist3r | Subdomain enumeration aggregating multiple search engines and DNS sources |
-| Metagoofil | Harvests public documents (pdf/doc/xls/etc.) from a domain and extracts metadata |
-| ExifTool | Reads/strips metadata from images and documents — GPS coordinates, authorship, device info |
-| Holehe | Checks an email against 120+ sites' password-reset/signup flows to find where it's registered |
-| h8mail | Email breach/OSINT hunting across breach-data sources (local + API-backed, incl. HaveIBeenPwned) |
-| Shodan CLI | Command-line client for Shodan's internet-wide device/service search |
+## `shell` — the Exegol-style terminal setup
 
-### Web App Pentesting
-| Tool | What it's for |
-|---|---|
-| Burp Suite Community | Industry-standard intercepting proxy for manual and semi-automated web app testing |
-| ffuf | Fast Go-based fuzzer — directories, parameters, headers, vhosts |
-| sqlmap | SQL injection detection and exploitation automation |
-| Nuclei | Template-driven vulnerability scanner (ProjectDiscovery) with a huge community template library |
-| feroxbuster | Recursive content discovery, faster than dirsearch on large trees |
-| WPScan | WordPress-specific vulnerability, plugin, and user enumeration scanner |
-| Nikto | Classic web server scanner — dangerous files, outdated software, misconfigurations |
-| wfuzz | Veteran web fuzzer — payload injection into any part of a request |
-| WhatWeb | Web technology fingerprinting — CMS, frameworks, JS libraries, version leaks |
-| testssl.sh | TLS/SSL configuration scanner — cipher weaknesses, cert issues, known vulns |
-| Commix | Automated OS command injection detection and exploitation |
-| Arjun | HTTP parameter discovery — finds hidden GET/POST/JSON parameters |
-| jwt_tool | JWT security testing — signature tampering, alg-confusion, claim fuzzing |
-| XSStrike | Advanced XSS detection — context-aware payload generation, DOM analysis, WAF bypass |
+`./pentestkit shell` configures zsh with:
 
-### Phishing
-| Tool | What it's for |
-|---|---|
-| GoPhish | Open-source phishing campaign framework — templates, landing pages, tracking, dashboards |
+- **zsh-autosuggestions** — ghost-text suggests a full past command as you type
+- **zsh-syntax-highlighting** — commands turn green/red as valid/invalid while you type
+- **fzf** — Ctrl+R fuzzy history search, Ctrl+T fuzzy file search
+- **Tuned history** — 50k entries, shared across terminals, deduped, saved immediately
+- **An Exegol-inspired two-line prompt** with a live Python venv indicator:
 
-### Active Directory Tools
-| Tool | What it's for |
-|---|---|
-| Impacket | Python classes for SMB/Kerberos/etc. — the backbone of most AD attack tooling |
-| BloodHound (GUI/CE) | Graph-based AD/Azure attack path analysis — self-hosted Community Edition web UI |
-| BloodHound CLI | Official CLI for managing a self-hosted BloodHound CE deployment |
-| BloodHound.py (CE Ingestor) | Python ingestor that collects AD data for BloodHound CE |
-| BloodyAD | AD privilege escalation framework for DACL/ACL abuse |
-| Certipy | AD CS enumeration and abuse — finds and exploits ESC1-style misconfigurations |
-| ASRepCatcher | Captures AS-REP hashes on the fly during password-spray-style AS-REQs |
-| ldapdomaindump | Dumps an AD domain via LDAP into human-readable HTML/JSON/greppable reports |
-| NetExec | Swiss-army-knife network protocol pentesting tool — successor to CrackMapExec |
-| SCCMSecrets.py | Exploits misconfigured SCCM Policies/Network Access Accounts to extract credentials |
-| Pre2k | Finds/exploits pre-Windows 2000 compatible computer accounts with default passwords |
-| bofhound | Parses Cobalt Strike/Sliver BOF AD-collection output into BloodHound-importable JSON |
-| PKINITtools | Kerberos PKINIT abuse scripts (certificate-based auth attacks) |
-| pywhisker | Abuses msDS-KeyCredentialLink for Shadow Credentials attacks |
-| targetedKerberoast | Kerberoasts accounts without needing an SPN-granting privilege |
-| Inveigh | Windows-side LLMNR/NBNS/mDNS spoofer and MITM tool |
-| DomainPasswordSpray | PowerShell password-spraying script that respects lockout policy |
-| ADScan Pro | Automated AD scanning/enumeration tool with its own install+start lifecycle |
-| Responder | LLMNR/NBT-NS/mDNS poisoner — captures NTLMv2 hashes |
-| Coercer | Automates authentication-coercion attacks (PetitPotam-style) |
-| Kerbrute | Fast Kerberos pre-auth username enumeration and password spraying |
-| enum4linux-ng | Modernized SMB/AD enumeration — actively maintained successor to enum4linux |
-| SharpHound | Official native Windows BloodHound collector |
-| Rubeus | Kerberos ticket abuse toolkit — ticket requests, kerberoasting, ASREPRoasting |
+  ```
+  ┌──(you💀hostname)-[~/engagements/acme]
+  └─$
+  ```
 
-### Privilege Escalation
-| Tool | What it's for |
-|---|---|
-| PEASS-ng (linPEAS/winPEAS) | The canonical automated priv-esc enumeration pair |
-| pspy | Root-less Linux process/cron monitoring |
-| linux-exploit-suggester | Suggests known local-privesc kernel/CVE exploits |
-| Seatbelt | .NET Windows situational-awareness/privesc-check tool (GhostPack) |
-| PrivescCheck | PowerShell equivalent of winPEAS/PowerUp |
+Everything it writes into `~/.zshrc` is wrapped in matched
+`# pimpmypentest-<name>-start` / `-end` marker comments. Re-running
+`./pentestkit shell` always finds and replaces its own blocks cleanly instead
+of appending duplicates, so it's safe to run repeatedly (e.g. after a script
+update) — it will offer to refresh if it detects an existing setup.
 
-### Command & Control / Shells
-| Tool | What it's for |
-|---|---|
-| Penelope | Modern netcat replacement / shell handler for RCE post-exploitation |
-| Sliver C2 | Full-featured, open-source C2 framework (Cobalt Strike-style implants) |
-| rlwrap | Readline wrapper — history/arrow-key editing for raw netcat shells |
-| PHP Reverse Shell | Single-file PHP reverse shell for web app RCE / file upload exploitation |
-| Netcat64 (Windows) | Static nc64.exe binary for Windows targets |
-| Chisel | Single-binary fast TCP/UDP tunneling over HTTP |
-| Donut | Converts PE/.NET assemblies into position-independent shellcode |
-| Evilginx | Reverse-proxy phishing framework for session/token capture |
+Every run backs up `~/.zshrc` first, to `~/.zshrc.bak.<timestamp>`.
+`./pentestkit shell restore` lists those backups (newest first) and restores
+whichever one you pick — and snapshots the current file before doing so, so
+a restore is never a one-way trip either.
 
-### Pivoting & Tunneling
-| Tool | What it's for |
-|---|---|
-| Ligolo-ng | Tunneling/pivoting tool using TUN interfaces |
+### Known issue this script now works around: prompt gets silently overridden on Parrot
 
-### Reconnaissance & Scanning
-| Tool | What it's for |
-|---|---|
-| Naabu | Fast Go-based port scanner (ProjectDiscovery) |
-| Gobuster | Fast Go-based directory/DNS/vhost brute-forcer |
-| Dirsearch | Directory/file brute-forcer for web content discovery |
-| SMB_Killer.py | Forces SMB signing-off targets to respond, for relay-attack setup validation |
-| UDPz | Docker-based UDP service scanner/prober |
+**Symptom:** after running `./pentestkit shell`, the managed prompt block is
+present in `~/.zshrc` and sources without error, but a new terminal still
+shows the plain default prompt (`user@host ~/path %`) instead of the
+Exegol-style two-line prompt. This showed up on Parrot Security but not Kali.
 
-### Web & File Transfer
-| Tool | What it's for |
-|---|---|
-| Updog | SimpleHTTPServer replacement with upload support, ad hoc SSL, basic auth |
+**Root cause:** Parrot's default `~/.zshrc` (inherited from Debian's shell
+skeleton) runs:
 
-### Windows Post-Exploitation Binaries
-| Tool | What it's for |
-|---|---|
-| Mimikatz | Credential extraction (LSASS dumping, Kerberos ticket abuse) |
-| LaZagne | Retrieves passwords stored locally on a Windows host |
-| JuicyPotatoNG | Windows privesc via token impersonation |
-| Sysinternals Suite | Microsoft's official Windows admin/troubleshooting toolset |
+```zsh
+autoload -Uz promptinit
+promptinit
+prompt adam1
+```
 
-### Cloud (AWS)
-| Tool | What it's for |
-|---|---|
-| AWS CLI | Official AWS command-line tool — credential/session setup |
-| Pacu | AWS exploitation framework (Rhino Security Labs) |
+`prompt adam1` doesn't just set the prompt once — zsh's prompt-theme system
+registers a **`precmd` hook** (a function zsh re-runs immediately before
+*every* prompt is drawn) that rebuilds `PROMPT` from scratch each time. The
+`pentestkit shell` block appends a static `PROMPT='...'` assignment near the
+bottom of the file; that line does execute, but the leftover adam1 hook then
+fires right before the first prompt is drawn and overwrites it again. File
+order doesn't matter once a hook is involved — the hook always wins because
+it re-runs on every render, not just at shell startup. Kali's default
+`~/.zshrc` never calls `prompt adam1` in the first place, so there's no hook
+to conflict with there.
 
-### OPSEC
-| Tool | What it's for |
-|---|---|
-| RedWarden | Malleable C2 redirector — filters/cloaks traffic in front of a listener |
-| Mangle | Randomizes PE metadata/signatures on payloads to dodge static AV/EDR |
-| proxychains-ng | Force any TCP client through a SOCKS/HTTP proxy chain |
+**Fix:** the `exegol-prompt` block now starts with:
 
-### System & Quality of Life
-| Tool | What it's for |
-|---|---|
-| Sublime Text | Text editor for quick script edits/report writing |
-| System Update (reminder) | Not automated — prints the `apt update/upgrade` commands to run yourself |
+```zsh
+autoload -Uz promptinit && promptinit   # guarantee the `prompt` command exists
+prompt off 2>/dev/null                  # unregister any active theme's precmd hook
+```
 
-### System Optimization (VM/Bare-Metal)
-| Tool | What it's for |
-|---|---|
-| VM Guest Tools | Installs the guest-additions package matching the detected hypervisor |
-| Disable Power Management | Disables screen blanking/suspend/lock on GNOME or XFCE |
-| Silence PC Speaker | Blacklists the pcspkr kernel module |
+`prompt off` is zsh's own built-in way to deactivate whichever theme is
+currently active, cleanly removing its `precmd` hook before the custom
+`PROMPT` is set. On a shell with no theme active (a bare Kali shell, for
+example) it's a no-op, so this is safe on both distros.
 
-## Adding a new tool
+No action needed beyond re-running `./pentestkit shell` on any machine where
+the block was written before this fix — it will refresh the block in place.
 
-Short version: pick an install pattern (apt package / pipx package / `go install` binary / git clone), add four lines (`TOOL_NAME`, `TOOL_DESC`, `TOOL_CHECK`, `install_<key>`), and add the key to `CATEGORY_TOOLS`. Full worked examples for every pattern — including the "already installed?" check syntax — are in [`DOCUMENTATION.md`](./DOCUMENTATION.md#adding-a-new-tool).
+## Notes
+
+- Distro detection (`kali` vs `parrot` vs other) is cosmetic/display-only — it
+  drives the banner and warning text, not which commands run. Both distros
+  are Debian-based, so the same `apt` package names and commands apply to
+  both; where a package genuinely doesn't exist on one distro's repos, the
+  affected tool's own `install_<tool>` function handles it individually.
+- `~/Desktop/Tools/` is where anything transferable lands (git clones,
+  downloaded binaries, Windows payload scripts), organized into per-tool
+  subfolders, for easy drag-and-drop off the VM.
+- The script never runs destructive operations without an explicit
+  confirmation prompt (category/tool installs before `install-all`, changing
+  the default shell, overwriting legacy `.zshrc` blocks, etc.).
