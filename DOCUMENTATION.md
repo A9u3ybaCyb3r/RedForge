@@ -1,9 +1,15 @@
-# pentestkit — full code walkthrough
+# RedForge (formerly pentestkit) — full code walkthrough
 
-Personal reference notes: the complete source of `~/Desktop/pentestkit`,
+Personal reference notes: the complete source of `~/Desktop/RedForge/redforge`,
 broken into sections in file order, each block of real code followed by a
 plain-English explanation of what it does and why. Pairs with `README.md`
 (usage-focused) — this file is the "read the code" version.
+
+> **Note:** sections 1–10 quote the original v1 source (when it was called
+> `pentestkit`), with command examples updated to `./redforge`. The structure,
+> function names and flow still apply, but the file has grown (v3 is ~4,700
+> lines). **Section 11** covers everything added since — start there for the
+> current behaviour.
 
 ## Table of contents
 
@@ -17,6 +23,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 8. [Tool install functions, by category](#8-tool-install-functions-by-category)
 9. [Shell setup — Exegol-style zsh](#9-shell-setup--exegol-style-zsh)
 10. [Menu / dispatch](#10-menu--dispatch)
+11. [What v3 added (RedForge)](#11-what-v3-added-redforge)
 
 ---
 
@@ -27,11 +34,11 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 # ─────────────────────────────────────────────────────────────────
 # pentestkit — interactive red team tool installer for Kali/Parrot
 #
-# Usage: ./pentestkit [--dry-run]
-#        ./pentestkit list
-#        ./pentestkit install <category> [tool]
-#        ./pentestkit install-all
-#        ./pentestkit shell
+# Usage: ./redforge [--dry-run]
+#        ./redforge list
+#        ./redforge install <category> [tool]
+#        ./redforge install-all
+#        ./redforge shell
 #
 # Companion to `pimpmypentest` (hostname/user identity setup) — that
 # stays a separate script on purpose, since identity setup is a
@@ -129,7 +136,7 @@ virt_label() {
 
 - `detect_distro` sources `/etc/os-release` (the standard Linux distro-info
   file) directly into the shell, which is what actually defines `$ID` and
-  `$PRETTY_NAME` — those aren't pentestkit's own variables, they come
+  `$PRETTY_NAME` — those aren't RedForge's own variables, they come
   straight from that file. **Note from personal testing:** on Parrot
   Security, `$ID` is actually `debian`, not `parrot` (Parrot's
   `/etc/os-release` identifies as Debian-based rather than as itself) — so
@@ -144,6 +151,8 @@ virt_label() {
   identifies the hypervisor a VM is running under (or reports `none` on
   bare metal). Its result feeds `install_vm_guest_tools` later (section 8)
   so the right guest-additions package gets picked automatically.
+  An empty `VIRT_TYPE` means bare metal, which now has its own hardware
+  setup path instead of being ignored (see "Bare-metal support" in section 11).
 
 ---
 
@@ -995,7 +1004,7 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 if [[ "$(docker images -q $UDPZ_IMAGE 2> /dev/null)" == "" ]]; then
-  echo "Error: UDPz image not found. Rebuild via pentestkit." >&2
+  echo "Error: UDPz image not found. Rebuild via redforge." >&2
   exit 1
 fi
 docker run --rm --network="host" --name="udpz" --volume="$(pwd):/output" -it "$UDPZ_IMAGE" "$@"
@@ -1010,7 +1019,7 @@ WRAPPER_EOF
 up" function in the script — it builds a local Docker image, then
 `sudo tee`s a small bash wrapper script (using a *second*, unquoted-marker
 heredoc, `<< 'WRAPPER_EOF'`, so none of `$UDPZ_IMAGE`/`$(pwd)` inside it get
-expanded by pentestkit itself — they're meant to be evaluated later, when
+expanded by RedForge itself — they're meant to be evaluated later, when
 `udpz` actually runs) into `/usr/local/bin/udpz`, so the container is
 invoked with a plain `udpz <args>` instead of a long `docker run ...` line.
 
@@ -1694,7 +1703,7 @@ separately before it's useful.
 
 ## 9. Shell setup — Exegol-style zsh
 
-This is the `./pentestkit shell` command — the part this documentation set
+This is the `./redforge shell` command — the part this documentation set
 was originally written to explain in depth.
 
 ```bash
@@ -1779,7 +1788,7 @@ migrate_legacy_block() {
   a heredoc piped into it (`replace_block "$zshrc" "history-tuning" << 'EOF' ... EOF`),
   and before appending that heredoc's content, it deletes any *existing*
   `# pimpmypentest-<name>-start` … `-end` range with `sed -i`. That's what
-  makes running `./pentestkit shell` a second time safe — it replaces its
+  makes running `./redforge shell` a second time safe — it replaces its
   own blocks in place instead of duplicating them.
 - `migrate_legacy_block` is one-time cleanup logic for a pre-marker-pair
   era of this script (a single bare comment line, no start/end pair). It
@@ -1927,9 +1936,9 @@ PROMPT_EOF
   info "Shell setup complete. Run 'zsh' now or log out/in to see it in action."
   info "Type a command you've run before to see it ghosted in gray; -> or End to accept."
   info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
-  info "Re-run './pentestkit shell' any time — managed blocks always refresh cleanly."
+  info "Re-run './redforge shell' any time — managed blocks always refresh cleanly."
   info "Interchangeable with 'pimpmypentest shell' — both manage the exact same ~/.zshrc blocks."
-  info "If anything breaks, './pentestkit shell restore' rolls ~/.zshrc back to a pre-change backup."
+  info "If anything breaks, './redforge shell restore' rolls ~/.zshrc back to a pre-change backup."
 }
 ```
 
@@ -2010,7 +2019,7 @@ prompt_adam1_precmd () {
 }
 ```
 
-`pentestkit shell` appends a static `PROMPT='...'` assignment near the
+`redforge shell` appends a static `PROMPT='...'` assignment near the
 bottom of `~/.zshrc`. That line does execute at shell startup — but a
 moment later, right before the first prompt is actually drawn,
 `prompt_adam1_precmd` fires (because it's registered as a hook, not a
@@ -2062,7 +2071,7 @@ cmd_shell_restore() {
 
   if [ ${#backups[@]} -eq 0 ]; then
     warn "No ~/.zshrc backups found (looked for ~/.zshrc.bak.*)."
-    warn "A backup is only created the first time './pentestkit shell' runs."
+    warn "A backup is only created the first time './redforge shell' runs."
     return 1
   fi
 
@@ -2118,70 +2127,69 @@ even a restore has its own undo path.
 ## 10. Menu / dispatch
 
 ```bash
-cmd_help() {
-  banner
-  cat << EOF
-${CYAN}USAGE${NC}
-  ./pentestkit                        Interactive menu
-  ./pentestkit --dry-run               Interactive menu, no commands actually run
-  ./pentestkit list                    List all categories and tools
-  ./pentestkit install <category>      Install every tool in a category
-  ./pentestkit install <cat> <tool>    Install a single tool
-  ./pentestkit install-all             Install everything, every category
-  ./pentestkit shell                   Configure Exegol-style zsh (autosuggestions, fzf, history tuning, prompt)
-  ./pentestkit shell restore           Roll ~/.zshrc back to a backup taken before a 'shell' run
+# Current output of `./redforge --help` (v3):
 
-${CYAN}CATEGORIES${NC}
-EOF
-  for cat in "${CATEGORY_KEYS[@]}"; do
-    echo "  ${cat} — ${CATEGORY_LABEL[$cat]}"
-  done
-  echo ""
-}
+USAGE   ./redforge [command] [options]
 
-list_all() {
-  banner
-  for cat in "${CATEGORY_KEYS[@]}"; do
-    echo -e "${CYAN}${CATEGORY_LABEL[$cat]}${NC} (${cat})"
-    for key in ${CATEGORY_TOOLS[$cat]}; do
-      echo -e "  ${GREEN}${TOOL_NAME[$key]}${NC} $(tool_status_badge "$key") — ${DIM}${TOOL_DESC[$key]}${NC}"
-    done
-    echo ""
-  done
-}
+GET STARTED
+  (no command)                Interactive menu — just run it
+  doctor                      Check distro (Kali/Parrot), Docker/Podman, key dependencies
+  version                     Print the version
+  list                        List all categories and tools with install status
+  search <term>               Find a tool by name or description
+  impacket                    Show installed Impacket versions (stable + latest) and newest on PyPI
 
-install_tool() {
-  local key="$1"
-  if [ -z "${TOOL_NAME[$key]:-}" ]; then
-    error "Unknown tool key: $key"
-    return 1
-  fi
-  step "Checking ${TOOL_NAME[$key]}... $(tool_status_badge "$key")"
-  "install_${key}"
-}
+INSTALL
+  install <category>          Install every tool in a category
+  install <category> <tool>   Install a single tool
+  install-all                 Install everything
 
-install_category() {
-  local cat="$1"
-  if [ -z "${CATEGORY_TOOLS[$cat]:-}" ]; then
-    error "Unknown category: $cat"
-    return 1
-  fi
-  local installed total
-  read -r installed total < <(category_status_counts "$cat")
-  step "Installing all tools in: ${CATEGORY_LABEL[$cat]} (${installed}/${total} already installed, $((total - installed)) to install)"
-  for key in ${CATEGORY_TOOLS[$cat]}; do
-    install_tool "$key"
-  done
-}
+SHELL
+  shell                       Configure Exegol-style zsh (autosuggestions, fzf, history, prompt)
+  shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
-install_everything() {
-  local installed total
-  read -r installed total < <(all_status_counts)
-  step "Installing every tool in every category (${installed}/${total} already installed, $((total - installed)) to install) — this will take a while."
-  for cat in "${CATEGORY_KEYS[@]}"; do
-    install_category "$cat"
-  done
-}
+SYSTEM & VM SETUP
+  newvm                       First-run: fix-missing + guest tools (+ optional root login)
+  fix-missing                 Full-parity fixes (headers, tools, rockyou, go/pipx, grub, sources, smb, binfmt)
+  maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
+  vm-tools                    Install hypervisor guest tools for the detected VM
+  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
+  container [docker|podman|both]  Install a container engine (Docker and/or Podman) + compose
+  mirror                      Fastest-Kali-mirror speedtest, then rewrite sources.list (on confirm)
+  enable-root                 Opt-in, gated root-login enable (interactive only)
+
+OPTIONS
+  --dry-run                   Show what would run; change nothing
+  --no-color                  No colors (also honours NO_COLOR; automatic when piped)
+  --plain                     Skip the Rich interface, use simple text output
+  --no-anim                   Disable animations
+  -V, --version               Print the version
+  -h, --help                  This help
+
+MENU SHORTCUTS
+  1-N pick a category · /term search · D doctor · ? help · Q quit
+
+EXAMPLES
+  ./redforge search kerberos
+  ./redforge install ad impacket
+  ./redforge --dry-run install-all
+
+CATEGORIES
+  osint        OSINT
+  webapp       Web App Pentesting
+  phishing     Phishing
+  ad           Active Directory Tools
+  privesc      Privilege Escalation
+  cracking     Password Cracking
+  c2           Command & Control / Shells
+  pivot        Pivoting & Tunneling
+  recon        Reconnaissance & Scanning
+  web          Web & File Transfer
+  winpostex    Windows Post-Exploitation Binaries
+  cloud        Cloud (AWS)
+  opsec        OPSEC
+  system       System & Quality of Life
+  optimize     System Optimization (VM/Bare-Metal)
 ```
 
 **What it does:** `install_tool` is the single dispatch point that turns a
@@ -2336,7 +2344,7 @@ case "${1:-menu}" in
       restore) cmd_shell_restore ;;
       "") cmd_shell ;;
       *)
-        error "Usage: ./pentestkit shell [restore]"
+        error "Usage: ./redforge shell [restore]"
         exit 1
         ;;
     esac
@@ -2358,11 +2366,138 @@ point:**
    just as `$1`) and sets `DRY_RUN=true` if found, then reassigns the
    remaining args back to `$1 $2 ...` via `set --`. This is why
    `--dry-run` can appear before *or* after the subcommand
-   (`./pentestkit --dry-run install osint spiderfoot` and
-   `./pentestkit install osint spiderfoot --dry-run` both work).
+   (`./redforge --dry-run install osint spiderfoot` and
+   `./redforge install osint spiderfoot --dry-run` both work).
 3. The final `case "${1:-menu}"` is the command router: no argument (or
    the literal word `menu`) launches the interactive `main_menu`; every
    other subcommand (`list`, `install-all`, `install <cat> [tool]`,
    `shell [restore]`, `help`) maps to exactly the function you'd expect
    from its name. Anything unrecognized prints an error, dumps the help
    text, and exits `1`.
+
+---
+
+## 11. What v3 added (RedForge)
+
+Everything below is in the current `redforge` file; function names are the
+ones to search for.
+
+### Identity of the tool
+- `VERSION`, `APP_NAME` (display name — change this one line to rename the
+  tool everywhere) and `APP_CMD` (derived from the actual file name, so every
+  usage example follows `mv`/renames automatically).
+
+### Environment detection (`detect_*`)
+- `detect_distro` now also records `DISTRO_VERSION` and sets
+  `DISTRO_SUPPORTED=true` for Kali or Parrot, matching on `ID` first and
+  falling back to `ID_LIKE`/`PRETTY_NAME`. `distro_check_label` is the one-line ✔/✘ verdict.
+- `detect_containers` fills `ENGINE_DOCKER` / `ENGINE_PODMAN` (installed,
+  version, running/ready) and `IN_CONTAINER`. If `docker --version` mentions
+  podman it sets `DOCKER_IS_SHIM=true` instead of reporting a second engine.
+- `cmd_doctor` assembles status rows and renders them; `cmd_search` /
+  `menu_search` do case-insensitive search over key + name + description.
+
+### Rich UI layer
+- A small Python/Rich program is embedded at the **end of the file** inside a
+  no-op heredoc (`: <<'__REDFORGE_UI_PY__'`), so the tool stays one file and
+  `bash -n` still passes. `ui_init` extracts it to
+  `~/.cache/redforge/ui-<version>-<mtime>.py` and enables it only when stdout
+  is a terminal, `NO_COLOR`/`--plain` aren't set, and `python3 -I -c 'import rich'` works.
+- Bash does all logic and input; the renderer only draws. Data goes in as
+  `key=value` arguments and `\x1f`-separated rows on stdin, so descriptions
+  can contain `|` or `:`. Subcommands: `banner`, `dashboard`, `menu-main`,
+  `menu-cat`, `tools`, `rows`, `summary`, `spin`.
+- Every screen has a plain fallback: `banner`→`banner_plain`,
+  `dashboard`→`dashboard_plain`, and the menus/doctor/list/search/summary
+  keep their original `echo`/`printf` paths if the renderer exits non-zero.
+- `spinner` shows a Rich spinner that polls the background step's PID via
+  `/proc/<pid>/stat` (a zombie counts as finished), then bash prints the
+  `✔ done (Ns)` / `✖ failed` line and the captured log on failure.
+
+### Scan cache
+- `scan_tool_counts` runs once (guarded by `SCAN_DIRTY`) and fills
+  `TOOL_STATE[key]`; `recount_from_state` rebuilds category/grand totals
+  instantly and `refresh_tool` re-checks a single tool after `install_tool`
+  (now a wrapper around `_install_tool_impl`). System-level actions set
+  `SCAN_DIRTY=1` to force one full rescan.
+
+### New VM setup (`sys_fix_missing`, `sys_new_vm_setup`)
+- Port of pimpmykali's `fix_all`, distro-aware via `is_kali`/`kali_only`/`skipn`.
+  Helpers: `sys_kali_signingkey` (verifies the keyring by key fingerprint, not
+  a pinned sha1), `sys_fix_grub` (appends to any existing cmdline; checks
+  `/usr/sbin/update-grub` directly since `/usr/sbin` isn't in a normal PATH),
+  `sys_fix_nmap_scripts`, `sys_install_chrome|ghidra|waybackrust|vscode`,
+  `sys_fix_spike` (Kali only), `sys_apt_or_go`, and `sys_newvm_tools`
+  (reuses existing installers listed in `NEWVM_TOOLS`).
+
+### Container engines (`sys_install_container_engine`)
+- Interactive choice of Podman / Docker / both, or `container <engine>`.
+  Docker path handles the podman-docker shim conflict, enables the service
+  and adds the user to `docker`; Podman path adds `uidmap` and
+  `podman-compose`. `sys_fix_docker_compose` installs an engine if none exists.
+
+### Impacket (`impacket_stable` + `impacket`)
+- Distro package vs newest PyPI build in a pipx venv; `imp_ver_stable`,
+  `imp_ver_latest`, `imp_ver_pypi`, `tool_version_suffix`/`tool_version_plain`,
+  and `cmd_impacket`. Names don't collide (`impacket-*` vs `*.py`).
+
+### Identity (`id_stage1_init`, `id_stage2_rename`, `id_stage3_cleanup`)
+- Replaces pimpmypentest's `init` / `rename-user` / `cleanup`. Choices are
+  kept in `/etc/redforge.conf` (falling back to a plan left in
+  `/etc/pimpmypentest.conf`). The config is parsed as `KEY="value"` lines
+  and validated, never sourced. `id_next_stage` picks the stage for the current
+  user; rename refuses non-regular accounts (UID < 1000) and warns about
+  auto-login and sudoers entries that still name the old user.
+  `id_set_hostname` updates `/etc/hosts` before the live hostname.
+
+### System fixes (`sys_fix_*`, `sys_check_vm`, `cmd_fix`)
+- The non-catalogue items from the old tools menu: `sys_fix_timezone`,
+  `sys_fix_keyboard`, `sys_fix_brokenxfce`, `sys_install_peas_opt`
+  (GitHub releases API → `/opt/linpeas`, `/opt/winpeas`), `sys_fix_upgrade`
+  ("pimpmyupgrade") and `sys_check_vm` — the full hypervisor step, including
+  `_vbox_iso_install` (host-matched VirtualBox Guest Additions) and the
+  `vboxsf` group. `sys_check_vm` replaces `install_vm_guest_tools` in the
+  new-VM flow and in `vm-tools`. Dispatcher: `cmd_fix`, list in `cmd_fix_list`.
+
+### Bare-metal support (`detect_hardware`, `sys_baremetal_setup`)
+- **Detection.** `is_bare_metal` is true when `VIRT_TYPE` is empty.
+  `REDFORGE_VIRT` overrides `systemd-detect-virt` (e.g. `none` to force bare
+  metal, `vmware` to force a VM) and is mainly a test hook. `detect_hardware`
+  runs once at dispatch, only on bare metal, and fills `HW_CHASSIS`
+  (DMI chassis type, upgraded to `laptop` if a `BAT*` power supply exists, so
+  ARM boards with no DMI still work), `HW_MODEL` (DMI vendor/product, falling
+  back to the device-tree model), `HW_CPU_VENDOR`, `HW_GPUS` (PCI vendor IDs
+  under `/sys/class/drm`), `HW_WIFI` (chipset vendor of each wireless
+  interface), `HW_BOOT`/`HW_SB` (UEFI vs BIOS; Secure Boot read from efivars)
+  and `HW_NVME`. All paths go through `_hw`, which prefixes `RF_SYSROOT`, so
+  the logic can be tested against a fake `/sys` and `/proc` tree.
+- **Setup flow.** `sys_baremetal_setup` (CLI: `hardware`, `fix hardware`; menu
+  `G`) installs, without asking: CPU microcode, generic firmware, firmware for
+  the detected Wi-Fi and AMD GPU, `smartmontools`, `fwupd`, and `nvme-cli` if an
+  NVMe drive exists. Everything with a trade-off goes through `_ask_yn`:
+  NVIDIA driver + CUDA, AMD/Intel/CPU OpenCL for hashcat, TLP (laptops only),
+  monitor-mode Wi-Fi drivers, and Timeshift. `_ask_yn` returns the default
+  (no) when stdin isn't a terminal, and under `--dry-run` only prints the
+  question. `_sb_note` warns about MOK enrollment when Secure Boot is on.
+- **Dispatch.** `sys_platform_setup` picks `sys_baremetal_setup` or
+  `sys_check_vm`; it backs `vm-tools`, menu `G` and the platform step of
+  `sys_fix_missing`. `NEWSYS_LABEL`/`GUEST_LABEL` change the menu text, and the
+  Rich renderer receives them as `new_label=`/`guest_label=`.
+- **Safety gates.** On bare metal `sys_fix_grub` (`mitigations=off`) and
+  `install_disable_power_mgmt` (sleep, lid action, screen lock) ask first and
+  default to no; identity stage 1 warns that no VM snapshot exists. VM
+  behaviour is unchanged.
+- **doctor.** Shows Platform, a Hardware row, and a Secure Boot warning.
+  `virt_label` reads "Bare Metal (laptop)" etc.
+
+### Zsh block markers
+- Managed `~/.zshrc` blocks are now wrapped in `# redforge-<name>-start/end`.
+  `replace_block` also deletes any `# pimpmypentest-<name>-start/end` block
+  first, so upgrading migrates instead of duplicating; `is_shell_configured`
+  and `migrate_legacy_block` recognise both generations.
+
+### Flags and dispatch
+- Pre-scanned early (colors are set up before the main loop): `--no-color`,
+  `--plain`, `--no-anim`. `--dry-run` is stripped as before. New routes:
+  `version`, `doctor`/`status`, `search`, `impacket [repair]`, `container`, `identity`, `fix`, `hardware`.
+  Unknown commands get a did-you-mean suggestion (`suggest_command`).
