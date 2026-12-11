@@ -7,9 +7,10 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 
 > **Note:** sections 1–10 quote the original v1 source (when it was called
 > `pentestkit`), with command examples updated to `./redforge`. The structure,
-> function names and flow still apply, but the file has grown (v3 is ~4,700
-> lines). **Section 11** covers everything added since — start there for the
-> current behaviour.
+> function names and flow still apply, but the file has grown (v3 is ~5,800
+> lines) and the tool catalog was later trimmed. **Section 11** covers what v3
+> added, **section 12** is the current catalog (generated from the script),
+> **section 13** is uninstall and **section 14** covers unattended runs, logging and sudo handling.
 
 ## Table of contents
 
@@ -24,6 +25,9 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 9. [Shell setup — Exegol-style zsh](#9-shell-setup--exegol-style-zsh)
 10. [Menu / dispatch](#10-menu--dispatch)
 11. [What v3 added (RedForge)](#11-what-v3-added-redforge)
+12. [The current catalog](#12-the-current-catalog-145-tools-14-categories)
+13. [Uninstall](#13-uninstall)
+14. [Unattended runs, logging and sudo handling](#14-unattended-runs-logging-and-sudo-handling)
 
 ---
 
@@ -409,19 +413,19 @@ declare -A CATEGORY_LABEL=(
   [optimize]="System Optimization (VM/Bare-Metal)"
 )
 declare -A CATEGORY_TOOLS=(
-  [osint]="theharvester spiderfoot amass sherlock maigret ghunt recon_ng dnsrecon sublist3r metagoofil exiftool holehe h8mail shodan_cli"
-  [webapp]="burpsuite ffuf sqlmap nuclei feroxbuster wpscan nikto wfuzz whatweb testssl commix arjun jwt_tool xsstrike"
+  [osint]="theharvester amass sherlock maigret ghunt sublist3r metagoofil holehe h8mail shodan_cli bbot subfinder breach_parse"
+  [webapp]="ffuf sqlmap nuclei httpx katana feroxbuster wfuzz testssl arjun jwt_tool xsstrike webanalyze cmsmap sslyze"
   [phishing]="gophish"
-  [ad]="impacket bloodhound bloodhound_cli bloodhound_py bloodyad certipy_ad asrepcatcher ldapdomaindump netexec sccmsecrets pre2k bofhound pkinit_tools pywhisker targeted_kerberoast inveigh domain_password_spray adscan_pro responder coercer kerbrute enum4linux_ng sharphound rubeus"
-  [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck"
-  [c2]="penelope sliver rlwrap php_reverse_shell netcat64 chisel donut evilginx"
-  [pivot]="ligolo_ng"
-  [recon]="naabu gobuster dirsearch smb_killer udpz"
+  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k prenum invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer kerbrute enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap windapsearch mitm6 trevorspray pypykatz lsassy donpapi hekatomb powersploit nishang powermad pyldapsearch petitpotam krbrelayx spoolsample dfscoerce shadowcoerce webclientservicescanner plumhound pingcastle sharpldapmonitor sccmhound sift certify forgecert stifle adcspwn add_altsecidmapping whisker nopac sam_the_admin sharpsccm pxethief cmloot dsinternals adcstemplate"
+  [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck printspoofer rawcopy set_userrights"
+  [c2]="penelope sliver rlwrap php_reverse_shell netcat64 chisel donut evilginx pypsrp hydra crowbar"
+  [pivot]="ligolo_ng rdp2tcp remmina xfreerdp3"
+  [recon]="naabu masscan gobuster dirsearch smb_killer udpz rustscan nessus"
   [web]="updog"
-  [winpostex]="mimikatz lazagne juicypotatong sysinternals"
+  [winpostex]="mimikatz lazagne sysinternals"
   [cloud]="aws_cli pacu"
-  [opsec]="redwarden mangle proxychains_ng"
-  [system]="sublime_text system_update"
+  [opsec]="proxychains_ng"
+  [system]="sublime_text terminator system_update"
   [optimize]="vm_guest_tools disable_power_mgmt silence_pcbeep"
 )
 ```
@@ -454,6 +458,10 @@ handled by `check_tool`) plus a `go install` binary that lands outside
 ---
 
 ## 8. Tool install functions, by category
+
+> This is the v1 snapshot: tools dropped from the catalog have been removed
+> from the listings below, `masscan` was added, but tools added after v1 are
+> not quoted here. See **section 12** for the full current list.
 
 The full `install_<key>` function for every tool follows below, grouped
 exactly as they appear in the file (category comment headers included).
@@ -696,26 +704,6 @@ install_domain_password_spray() {
     "wget -q -O '$TOOLS_DIR/windows-scripts/DomainPasswordSpray.ps1' https://raw.githubusercontent.com/dafthack/DomainPasswordSpray/master/DomainPasswordSpray.ps1"
 }
 
-TOOL_NAME[adscan_pro]="ADScan Pro"
-TOOL_DESC[adscan_pro]="Automated AD scanning/enumeration tool with its own install+start lifecycle on top of the pipx package."
-TOOL_CHECK[adscan_pro]="pipx:adscan"
-install_adscan_pro() {
-  is_installed_pipx adscan && { skip "ADScan Pro"; return 0; }
-  check_tool pipx pipx
-  dry_or_run "Installing ADScan Pro via pipx" pipx install adscan
-  dry_or_run "Running 'adscan install' (initial setup)" adscan install
-  info "Run 'adscan start' yourself when you're ready to launch it."
-  info "Full guide: https://adscanpro.com/docs"
-}
-
-TOOL_NAME[responder]="Responder"
-TOOL_DESC[responder]="LLMNR/NBT-NS/mDNS poisoner — captures NTLMv2 hashes from broadcast name-resolution traffic."
-TOOL_CHECK[responder]="apt:responder"
-install_responder() {
-  is_installed_apt responder && { skip "Responder"; return 0; }
-  dry_or_run "Installing responder" sudo apt-get install -y -qq responder
-}
-
 TOOL_NAME[coercer]="Coercer"
 TOOL_DESC[coercer]="Automates authentication-coercion attacks (PetitPotam-style) against a list of targets to force them to auth to you."
 TOOL_CHECK[coercer]="pipx:coercer"
@@ -954,6 +942,14 @@ install_naabu() {
   fi
 }
 
+TOOL_NAME[masscan]="masscan"
+TOOL_DESC[masscan]="Internet-scale async TCP port scanner — scans whole ranges in minutes (needs root/raw sockets; keep --rate sane on a client network)."
+TOOL_CHECK[masscan]="apt:masscan cmd:masscan"
+install_masscan() {
+  if is_installed_apt masscan || is_installed_cmd masscan; then skip "masscan"; return 0; fi
+  apt_install masscan "https://github.com/robertdavidgraham/masscan (build from source: make)"
+}
+
 TOOL_NAME[gobuster]="Gobuster"
 TOOL_DESC[gobuster]="Fast Go-based directory/DNS/vhost brute-forcer."
 TOOL_CHECK[gobuster]="apt:gobuster"
@@ -1059,16 +1055,6 @@ install_lazagne() {
   ensure_dir "$TOOLS_DIR/windows-bins"
   dry_or_run "Downloading LaZagne.exe" bash -c \
     "wget -q -O '$TOOLS_DIR/windows-bins/LaZagne.exe' https://github.com/AlessandroZ/LaZagne/releases/download/v2.4.7/LaZagne.exe"
-}
-
-TOOL_NAME[juicypotatong]="JuicyPotatoNG"
-TOOL_DESC[juicypotatong]="Windows privilege escalation via token impersonation (successor to JuicyPotato/RoguePotato)."
-TOOL_CHECK[juicypotatong]="file:$TOOLS_DIR/windows-bins/JuicyPotatoNG.zip"
-install_juicypotatong() {
-  is_installed_file "$TOOLS_DIR/windows-bins/JuicyPotatoNG.zip" && { skip "JuicyPotatoNG"; return 0; }
-  ensure_dir "$TOOLS_DIR/windows-bins"
-  dry_or_run "Downloading JuicyPotatoNG" bash -c \
-    "wget -q -O '$TOOLS_DIR/windows-bins/JuicyPotatoNG.zip' https://github.com/antonioCoco/JuicyPotatoNG/releases/download/v1.1/JuicyPotatoNG.zip"
 }
 
 TOOL_NAME[sysinternals]="Sysinternals Suite"
@@ -1193,36 +1179,6 @@ the two commands you'd run yourself.
 ### OPSEC (`opsec`)
 
 ```bash
-TOOL_NAME[redwarden]="RedWarden"
-TOOL_DESC[redwarden]="Malleable C2 redirector — filters/cloaks traffic in front of a listener (Sliver, etc.) based on request fingerprinting."
-TOOL_CHECK[redwarden]="file:$TOOLS_DIR/RedWarden/venv"
-install_redwarden() {
-  is_installed_file "$TOOLS_DIR/RedWarden/venv" && { skip "RedWarden"; return 0; }
-  check_tool git git
-  ensure_dir "$TOOLS_DIR"
-  dry_or_run "Cloning RedWarden" git clone --quiet https://github.com/mgeeky/RedWarden.git "$TOOLS_DIR/RedWarden"
-  dry_or_run "Creating venv for RedWarden" python3 -m venv "$TOOLS_DIR/RedWarden/venv"
-  dry_or_run "Installing RedWarden requirements" bash -c \
-    "'$TOOLS_DIR/RedWarden/venv/bin/pip' install -q -r '$TOOLS_DIR/RedWarden/requirements.txt'"
-  info "Run via: $TOOLS_DIR/RedWarden/venv/bin/python $TOOLS_DIR/RedWarden/redwarden.py -c <config.yaml>"
-}
-
-TOOL_NAME[mangle]="Mangle"
-TOOL_DESC[mangle]="Randomizes PE metadata/signatures on generated payloads (Sliver implants, etc.) to dodge static AV/EDR signatures."
-TOOL_CHECK[mangle]="cmd:Mangle file:$HOME/go/bin/Mangle"
-install_mangle() {
-  if is_installed_cmd Mangle || is_installed_file "$HOME/go/bin/Mangle"; then
-    skip "Mangle"
-    return 0
-  fi
-  check_tool go golang-go
-  dry_or_run "Installing Mangle via go install" go install github.com/optiv/Mangle@latest
-  if ! grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null; then
-    echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-    info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-  fi
-}
-
 TOOL_NAME[proxychains_ng]="proxychains-ng"
 TOOL_DESC[proxychains_ng]="Force any TCP client through a SOCKS/HTTP proxy chain — routes tools through your pivots/C2 egress."
 TOOL_CHECK[proxychains_ng]="apt:proxychains4"
@@ -1434,15 +1390,6 @@ install_theharvester() {
   dry_or_run "Installing theharvester" sudo apt-get install -y -qq theharvester
 }
 
-TOOL_NAME[spiderfoot]="SpiderFoot"
-TOOL_DESC[spiderfoot]="Automated OSINT with 200+ modules and a local web UI for pivoting through results."
-TOOL_CHECK[spiderfoot]="apt:spiderfoot"
-install_spiderfoot() {
-  is_installed_apt spiderfoot && { skip "SpiderFoot"; return 0; }
-  dry_or_run "Installing spiderfoot" sudo apt-get install -y -qq spiderfoot
-  info "Launch with: spiderfoot -l 127.0.0.1:5001 (web UI)"
-}
-
 TOOL_NAME[amass]="Amass"
 TOOL_DESC[amass]="OWASP subdomain enumeration and external attack-surface mapping."
 TOOL_CHECK[amass]="apt:amass"
@@ -1480,22 +1427,6 @@ install_ghunt() {
   info "Run 'ghunt login' once to authenticate before using its lookup commands."
 }
 
-TOOL_NAME[recon_ng]="Recon-ng"
-TOOL_DESC[recon_ng]="Modular web recon framework — Metasploit-style workspace with dozens of API-backed recon modules."
-TOOL_CHECK[recon_ng]="apt:recon-ng"
-install_recon_ng() {
-  is_installed_apt recon-ng && { skip "Recon-ng"; return 0; }
-  dry_or_run "Installing recon-ng" sudo apt-get install -y -qq recon-ng
-}
-
-TOOL_NAME[dnsrecon]="dnsrecon"
-TOOL_DESC[dnsrecon]="DNS enumeration — records, zone transfers, subdomain brute-forcing, SRV/reverse lookups."
-TOOL_CHECK[dnsrecon]="apt:dnsrecon"
-install_dnsrecon() {
-  is_installed_apt dnsrecon && { skip "dnsrecon"; return 0; }
-  dry_or_run "Installing dnsrecon" sudo apt-get install -y -qq dnsrecon
-}
-
 TOOL_NAME[sublist3r]="Sublist3r"
 TOOL_DESC[sublist3r]="Subdomain enumeration aggregating multiple search engines and DNS sources."
 TOOL_CHECK[sublist3r]="apt:sublist3r"
@@ -1510,14 +1441,6 @@ TOOL_CHECK[metagoofil]="apt:metagoofil"
 install_metagoofil() {
   is_installed_apt metagoofil && { skip "Metagoofil"; return 0; }
   dry_or_run "Installing metagoofil" sudo apt-get install -y -qq metagoofil
-}
-
-TOOL_NAME[exiftool]="ExifTool"
-TOOL_DESC[exiftool]="Reads/strips metadata from images and documents — GPS coordinates, authorship, software versions, device info."
-TOOL_CHECK[exiftool]="cmd:exiftool"
-install_exiftool() {
-  is_installed_cmd exiftool && { skip "ExifTool"; return 0; }
-  dry_or_run "Installing exiftool" sudo apt-get install -y -qq libimage-exiftool-perl
 }
 
 TOOL_NAME[holehe]="Holehe"
@@ -1564,14 +1487,6 @@ install.
 ### Web App Pentesting (`webapp`)
 
 ```bash
-TOOL_NAME[burpsuite]="Burp Suite Community"
-TOOL_DESC[burpsuite]="Industry-standard intercepting proxy for manual and semi-automated web app testing."
-TOOL_CHECK[burpsuite]="apt:burpsuite"
-install_burpsuite() {
-  is_installed_apt burpsuite && { skip "Burp Suite Community"; return 0; }
-  dry_or_run "Installing burpsuite" sudo apt-get install -y -qq burpsuite
-}
-
 TOOL_NAME[ffuf]="ffuf"
 TOOL_DESC[ffuf]="Fast Go-based fuzzer — directories, parameters, headers, vhosts, not just paths."
 TOOL_CHECK[ffuf]="apt:ffuf"
@@ -1605,23 +1520,6 @@ install_feroxbuster() {
   dry_or_run "Installing feroxbuster" sudo apt-get install -y -qq feroxbuster
 }
 
-TOOL_NAME[wpscan]="WPScan"
-TOOL_DESC[wpscan]="WordPress-specific vulnerability, plugin, and user enumeration scanner."
-TOOL_CHECK[wpscan]="apt:wpscan"
-install_wpscan() {
-  is_installed_apt wpscan && { skip "WPScan"; return 0; }
-  dry_or_run "Installing wpscan" sudo apt-get install -y -qq wpscan
-  info "Free-tier vuln data needs a WPVDB API token — set one with: wpscan --api-token <token>"
-}
-
-TOOL_NAME[nikto]="Nikto"
-TOOL_DESC[nikto]="Classic web server scanner — dangerous files, outdated software, default content, misconfigurations."
-TOOL_CHECK[nikto]="apt:nikto"
-install_nikto() {
-  is_installed_apt nikto && { skip "Nikto"; return 0; }
-  dry_or_run "Installing nikto" sudo apt-get install -y -qq nikto
-}
-
 TOOL_NAME[wfuzz]="wfuzz"
 TOOL_DESC[wfuzz]="Veteran web fuzzer — payload injection into any part of a request (URL, headers, POST body, cookies)."
 TOOL_CHECK[wfuzz]="apt:wfuzz"
@@ -1630,28 +1528,12 @@ install_wfuzz() {
   dry_or_run "Installing wfuzz" sudo apt-get install -y -qq wfuzz
 }
 
-TOOL_NAME[whatweb]="WhatWeb"
-TOOL_DESC[whatweb]="Web technology fingerprinting — CMS, frameworks, JS libraries, server software, version leaks."
-TOOL_CHECK[whatweb]="apt:whatweb"
-install_whatweb() {
-  is_installed_apt whatweb && { skip "WhatWeb"; return 0; }
-  dry_or_run "Installing whatweb" sudo apt-get install -y -qq whatweb
-}
-
 TOOL_NAME[testssl]="testssl.sh"
 TOOL_DESC[testssl]="TLS/SSL configuration scanner — protocol/cipher weaknesses, cert issues, known vulns (Heartbleed, etc.)."
 TOOL_CHECK[testssl]="apt:testssl.sh"
 install_testssl() {
   is_installed_apt testssl.sh && { skip "testssl.sh"; return 0; }
   dry_or_run "Installing testssl.sh" sudo apt-get install -y -qq testssl.sh
-}
-
-TOOL_NAME[commix]="Commix"
-TOOL_DESC[commix]="Automated OS command injection detection and exploitation."
-TOOL_CHECK[commix]="apt:commix"
-install_commix() {
-  is_installed_apt commix && { skip "Commix"; return 0; }
-  dry_or_run "Installing commix" sudo apt-get install -y -qq commix
 }
 
 TOOL_NAME[arjun]="Arjun"
@@ -2127,32 +2009,37 @@ even a restore has its own undo path.
 ## 10. Menu / dispatch
 
 ```bash
-# Current output of `./redforge --help` (v3):
+# Current output of `./redforge --help` (v3.1 — uninstall, pruned catalog):
 
 USAGE   ./redforge [command] [options]
 
 GET STARTED
-  (no command)                Interactive menu — just run it
+  (no command) / menu         Interactive menu — just run it
   doctor                      Check distro (Kali/Parrot), Docker/Podman, key dependencies
   version                     Print the version
   list                        List all categories and tools with install status
   search <term>               Find a tool by name or description
-  impacket                    Show installed Impacket versions (stable + latest) and newest on PyPI
+  impacket [repair]           Show installed Impacket versions (stable + latest) and newest on PyPI; repair reinstalls the distro build
 
 INSTALL
   install <category>          Install every tool in a category
   install <category> <tool>   Install a single tool
   install-all                 Install everything
+  uninstall <tool>            Remove an installed tool (apt/pipx/git clone/binaries) — asks first; --yes skips the prompt
 
 SHELL
   shell                       Configure Exegol-style zsh (autosuggestions, fzf, history, prompt)
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
 SYSTEM & VM SETUP
-  newvm                       First-run: fix-missing + guest tools (+ optional root login)
+  newvm                       First-run: fix-missing + personal toolset + guest tools (+ optional root login)
   fix-missing                 Full-parity fixes (headers, tools, rockyou, go/pipx, grub, sources, smb, binfmt)
+  my-toolset                  Install just your MY_TOOLSET pick (also offered inside newvm)
+  my-toolset list             Show MY_TOOLSET's tools + install status, without installing anything
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
-  vm-tools                    Install hypervisor guest tools for the detected VM
+  fix <item>                  signkey | timezone | keyboard | upgrade | vm | hardware | brokenxfce | peas | vscode | grub
+  vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
+  hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
   identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
   container [docker|podman|both]  Install a container engine (Docker and/or Podman) + compose
   mirror                      Fastest-Kali-mirror speedtest, then rewrite sources.list (on confirm)
@@ -2160,9 +2047,9 @@ SYSTEM & VM SETUP
 
 OPTIONS
   --dry-run                   Show what would run; change nothing
+  --yes, -y, --auto           No questions: take the default (newvm runs fully unattended — installs your
+                              toolset, never enables root login). Needs passwordless sudo, or a cached password.
   --no-color                  No colors (also honours NO_COLOR; automatic when piped)
-  --plain                     Skip the Rich interface, use simple text output
-  --no-anim                   Disable animations
   -V, --version               Print the version
   -h, --help                  This help
 
@@ -2180,7 +2067,6 @@ CATEGORIES
   phishing     Phishing
   ad           Active Directory Tools
   privesc      Privilege Escalation
-  cracking     Password Cracking
   c2           Command & Control / Shells
   pivot        Pivoting & Tunneling
   recon        Reconnaissance & Scanning
@@ -2397,22 +2283,16 @@ ones to search for.
 - `cmd_doctor` assembles status rows and renders them; `cmd_search` /
   `menu_search` do case-insensitive search over key + name + description.
 
-### Rich UI layer
-- A small Python/Rich program is embedded at the **end of the file** inside a
-  no-op heredoc (`: <<'__REDFORGE_UI_PY__'`), so the tool stays one file and
-  `bash -n` still passes. `ui_init` extracts it to
-  `~/.cache/redforge/ui-<version>-<mtime>.py` and enables it only when stdout
-  is a terminal, `NO_COLOR`/`--plain` aren't set, and `python3 -I -c 'import rich'` works.
-- Bash does all logic and input; the renderer only draws. Data goes in as
-  `key=value` arguments and `\x1f`-separated rows on stdin, so descriptions
-  can contain `|` or `:`. Subcommands: `banner`, `dashboard`, `menu-main`,
-  `menu-cat`, `tools`, `rows`, `summary`, `spin`.
-- Every screen has a plain fallback: `banner`→`banner_plain`,
-  `dashboard`→`dashboard_plain`, and the menus/doctor/list/search/summary
-  keep their original `echo`/`printf` paths if the renderer exits non-zero.
-- `spinner` shows a Rich spinner that polls the background step's PID via
-  `/proc/<pid>/stat` (a zombie counts as finished), then bash prints the
-  `✔ done (Ns)` / `✖ failed` line and the captured log on failure.
+### Output (pure bash)
+- The script has no Python dependency. An earlier version embedded a Rich
+  renderer and later a Textual TUI at the end of the file; both were removed.
+  Everything is plain `echo`/`printf` with ANSI colors, which switch off
+  automatically when output isn't a terminal, when `NO_COLOR` is set, or with
+  `--no-color`. `--plain` and `--no-anim` are still accepted and ignored.
+- `banner`→`banner_plain` and `dashboard`→`dashboard_plain` draw the header;
+  the menus, doctor, list, search and summary are plain text.
+- `spinner` shows a Braille spinner while a background step runs, polling its
+  PID, then prints the done/failed line and the captured log on failure.
 
 ### Scan cache
 - `scan_tool_counts` runs once (guarded by `SCAN_DIRTY`) and fills
@@ -2482,7 +2362,7 @@ ones to search for.
 - **Dispatch.** `sys_platform_setup` picks `sys_baremetal_setup` or
   `sys_check_vm`; it backs `vm-tools`, menu `G` and the platform step of
   `sys_fix_missing`. `NEWSYS_LABEL`/`GUEST_LABEL` change the menu text, and the
-  Rich renderer receives them as `new_label=`/`guest_label=`.
+  menu text is built from them.
 - **Safety gates.** On bare metal `sys_fix_grub` (`mitigations=off`) and
   `install_disable_power_mgmt` (sleep, lid action, screen lock) ask first and
   default to no; identity stage 1 warns that no VM snapshot exists. VM
@@ -2498,6 +2378,389 @@ ones to search for.
 
 ### Flags and dispatch
 - Pre-scanned early (colors are set up before the main loop): `--no-color`,
-  `--plain`, `--no-anim`. `--dry-run` is stripped as before. New routes:
+  `--dry-run` is stripped as before. New routes:
   `version`, `doctor`/`status`, `search`, `impacket [repair]`, `container`, `identity`, `fix`, `hardware`.
   Unknown commands get a did-you-mean suggestion (`suggest_command`).
+
+---
+
+## 12. The current catalog (145 tools, 14 categories)
+
+Section 8 quotes the original v1 source, so it only covers the tools that
+existed then. This section is generated from the current script and is the
+accurate list. `./redforge list` is the live version with install status.
+
+**How the catalog was trimmed.** Tools that Kali and Parrot already ship by
+default were dropped from the catalog (checked against the `kali-linux-default`
+metapackage and Parrot's `parrot-tools-full`), plus a set of stale or niche
+tools. A default tool is kept only if `newvm` or `MY_TOOLSET` installs it, so
+a fresh minimal install still gets it. The Password Cracking category went
+away because Hashcat and John were its only members.
+
+- Dropped as already-default: Nmap, Metasploit, Burp Suite Community, Hashcat,
+  John, Nikto, WPScan, WhatWeb, Commix, Responder, Evil-WinRM, nbtscan,
+  SpiderFoot, Recon-ng, dnsrecon, ExifTool, wafw00f, joomscan.
+- Dropped as stale/niche: clair-scanner, nfsshell, ikeforce, dnscan, WhatWaf,
+  webtech, JuicyPotatoNG, the ZeroLogon and PrintNightmare PoCs, AutoBlue,
+  Sticky-Keys-Slayer, ADScan Pro, Mangle, RedWarden, Kali-Undercover.
+- Added since v1 (examples): masscan, Remmina, xfreerdp3 (FreeRDP 3),
+  BloodHound CE helpers, and the AD tooling in the `ad` table below.
+
+**Tags.** `N` = installed by `newvm` (the `NEWVM_TOOLS` list), `M` = in your
+personal `MY_TOOLSET`. **Method** is read from the tool's `install_<key>`
+function: apt, pipx, go install, git clone, download (binary/script), or custom.
+
+### OSINT (`osint`) — 13
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| theHarvester | `theharvester` | apt | N | Email/subdomain/employee-name recon aggregator across search engines and public APIs. |
+| Amass | `amass` | apt | N | OWASP subdomain enumeration and external attack-surface mapping. |
+| Sherlock | `sherlock` | pipx |  | Username enumeration across hundreds of social platforms. |
+| Maigret | `maigret` | pipx |  | Deeper username OSINT than Sherlock — 200+ sites plus profile-detail parsing/report generation. |
+| GHunt | `ghunt` | pipx |  | Google account OSINT — Gaia ID resolution, Calendar, Maps reviews, and other exposed Google account artifacts. |
+| Sublist3r | `sublist3r` | apt |  | Subdomain enumeration aggregating multiple search engines and DNS sources. |
+| Metagoofil | `metagoofil` | apt |  | Harvests public documents (pdf/doc/xls/etc.) from a domain and extracts metadata (authors, software, paths). |
+| Holehe | `holehe` | pipx |  | Checks an email address against 120+ sites' password-reset/signup flows to find where it's registered. |
+| h8mail | `h8mail` | pipx |  | Email breach/OSINT hunting across breach-data sources (local + API-backed, incl. HaveIBeenPwned). |
+| Shodan CLI | `shodan_cli` | pipx |  | Command-line client for Shodan's internet-wide device/service search — quick exposure checks by IP/org/query. |
+| bbot | `bbot` | pipx |  | Recursive OSINT / attack-surface scanner (subdomains, ports, web, cloud buckets) from BlackLantern — modular, chainable recon. |
+| subfinder | `subfinder` | go install |  | Fast passive subdomain enumeration from ProjectDiscovery — pulls from dozens of sources, chains into httpx/nuclei. |
+| breach-parse | `breach_parse` | git clone |  | Greps a local BreachCompilation dataset for a target domain to pull leaked email:password pairs (you supply the dataset). |
+
+### Web App Pentesting (`webapp`) — 14
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| ffuf | `ffuf` | apt | N | Fast Go-based fuzzer — directories, parameters, headers, vhosts, not just paths. |
+| sqlmap | `sqlmap` | apt | N | SQL injection detection and exploitation automation. |
+| Nuclei | `nuclei` | apt | M | Template-driven vulnerability scanner (ProjectDiscovery) with a huge community template library. |
+| httpx (ProjectDiscovery) | `httpx` | apt | M | Fast HTTP probing (ProjectDiscovery) — tech detection, status/title/screenshot, chains into nuclei/katana. |
+| katana | `katana` | apt | M | Fast, headless-capable web crawler (ProjectDiscovery) — feeds URLs into httpx/nuclei pipelines. |
+| feroxbuster | `feroxbuster` | apt | M | Recursive content discovery, faster than dirsearch on large directory trees. |
+| wfuzz | `wfuzz` | apt | N | Veteran web fuzzer — payload injection into any part of a request (URL, headers, POST body, cookies). |
+| testssl.sh | `testssl` | apt |  | TLS/SSL configuration scanner — protocol/cipher weaknesses, cert issues, known vulns (Heartbleed, etc.). |
+| Arjun | `arjun` | pipx |  | HTTP parameter discovery — finds hidden GET/POST/JSON parameters an app accepts but doesn't document. |
+| jwt_tool | `jwt_tool` | git clone |  | JWT security testing — signature tampering, alg-confusion, known-key/weak-secret cracking, claim fuzzing. |
+| XSStrike | `xsstrike` | git clone |  | Advanced XSS detection — context-aware payload generation, DOM analysis, WAF fingerprinting/bypass. |
+| webanalyze | `webanalyze` | go install |  | Wappalyzer fingerprinting at scale (Go) — crawl and tech-ID many hosts quickly. |
+| CMSmap | `cmsmap` | pipx |  | Multi-CMS scanner (WordPress/Joomla/Drupal) — enumerates and flags known-vuln versions/plugins. |
+| SSLyze | `sslyze` | pipx |  | Scriptable TLS/SSL configuration scanner (ciphers, protocols, cert chain, known TLS flaws). |
+
+### Phishing (`phishing`) — 1
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| GoPhish | `gophish` | download |  | Open-source phishing campaign framework — templates, landing pages, tracking, and result dashboards. |
+
+### Active Directory Tools (`ad`) — 73
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Impacket (stable) | `impacket_stable` | apt | N | Distro-packaged Impacket — the build most tools work with. Commands: impacket-secretsdump, impacket-GetUserSPNs, … |
+| Impacket (latest) | `impacket` | pipx | N | Newest Impacket from PyPI in an isolated pipx venv. Commands: secretsdump.py, GetUserSPNs.py, … Can break some tools — use alongside stable. |
+| BloodHound (GUI/CE) | `bloodhound` | apt / docker-compose fallback | M | Graph-based AD/Azure attack path analysis tool — self-hosted Community Edition web UI. |
+| BloodHound Control Scripts | `bloodhound_ctl` | download | M | bloodhound-stop/-restart/-status wrappers in ~/.local/bin — the apt 'bloodhound' package ships only start + first-run setup, no stop/status of its own. |
+| BloodHound CLI | `bloodhound_cli` | download |  | Official CLI for managing a self-hosted BloodHound Community Edition deployment. |
+| BloodHound.py (CE Ingestor) | `bloodhound_py` | pipx |  | Python ingestor that collects AD data for BloodHound CE — adds 'bloodhound-ce-python' to PATH. |
+| BloodBash | `bloodbash` | pipx | M | Serverless BloodHound alternative — ingests the same collector output BloodHound does for quick AD enumeration, with no database or web UI to stand up. |
+| BloodyAD | `bloodyad` | pipx | M | AD privilege escalation framework for DACL abuse (ACL-based attacks like write permissions on objects). |
+| Certipy | `certipy_ad` | pipx |  | AD CS (Active Directory Certificate Services) enumeration and abuse tool — finds and exploits ESC1-style misconfigurations. |
+| ASRepCatcher | `asrepcatcher` | pipx |  | Listens for and captures AS-REP hashes on the fly by manipulating DNS/timing during password-spray-style AS-REQs. |
+| ldapdomaindump | `ldapdomaindump` | pipx |  | Dumps an AD domain via LDAP into human-readable HTML/JSON/greppable reports (users, groups, computers, policy). |
+| adidnsdump | `adidnsdump` | pipx | M | Dumps AD-integrated DNS zones over LDAP — finds internal hostnames DNS recon alone would miss. |
+| Group3r | `group3r` | download |  | Enumerates AD Group Policy Objects (GPOs) and flags misconfigurations — run from a domain-joined Windows host. |
+| ADRecon | `adrecon` | git clone |  | One-pass PowerShell extraction of ACLs, GPOs, trusts, and CA templates into a single Excel report — run on a domain host. |
+| AD-PathFinder | `adpathfinder` | git clone |  | Attack-path mapping across AD, ADCS, SCCM, and MSSQL on top of BloodHound CE + OpenGraph data — finds the choke points that collapse the most attack paths at once. |
+| NetExec | `netexec` | pipx | N | Swiss-army-knife network protocol pentesting tool (SMB/WinRM/LDAP/SSH/etc.) — spiritual successor to CrackMapExec. |
+| SCCMSecrets.py | `sccmsecrets` | git clone |  | Exploits misconfigured SCCM (Configuration Manager) Policies/Network Access Accounts to extract credentials. |
+| Pre2k | `pre2k` | pipx / git clone | M | Finds and exploits pre-Windows 2000 compatible computer accounts with predictable default passwords. |
+| prenum | `prenum` | git clone |  | Windows-based pre2k alternative — finds AD computer accounts with default pre-Windows-2000 passwords, can reflectively load Rubeus/Certify to act on them. |
+| Invoke-Pre2kSpray | `invoke_pre2kspray` | download |  | Low-noise pre2k-style password spray (PowerShell) that skips actively-rotating (recently password-changed) computer accounts. |
+| bofhound | `bofhound` | pipx | M | Parses Beacon Object File (BOF) output from Cobalt Strike/Sliver AD collection into BloodHound-importable JSON — OPSEC-friendly ingestion. |
+| ADExplorerSnapshot.py | `adexplorersnapshot` | pipx |  | Converts a Microsoft-signed AD Explorer snapshot into BloodHound JSON — collect with a legitimate tool, avoid offensive-collector signatures. |
+| PKINITtools | `pkinit_tools` | download | M | gettgtpkinit / getnthash / gets4uticket — Kerberos PKINIT abuse scripts (certificate-based auth attacks). |
+| pywhisker | `pywhisker` | download | M | Abuses msDS-KeyCredentialLink for Shadow Credentials attacks (adds attacker-controlled certs to an account). |
+| targetedKerberoast | `targeted_kerberoast` | download | M | Kerberoasts accounts without needing an SPN-granting privilege — requests service tickets for accounts you specify. |
+| Timeroast | `timeroast` | git clone |  | Retrieves unauthenticated MS-SNTP hashes for every machine account via NTP, for offline cracking — no domain creds needed. |
+| Inveigh | `inveigh` | git clone | M | Windows-side LLMNR/NBNS/mDNS spoofer and man-in-the-middle tool (C#/PowerShell, run on a Windows host/relay point). |
+| DomainPasswordSpray | `domain_password_spray` | download | M | PowerShell script for password-spraying an AD domain (respects lockout policy). |
+| Coercer | `coercer` | pipx |  | Automates authentication-coercion attacks (PetitPotam-style) against a list of targets to force them to auth to you. |
+| Kerbrute | `kerbrute` | go install |  | Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds. |
+| enum4linux-ng | `enum4linux_ng` | apt | N | Modernized SMB/AD enumeration (users, groups, shares, policy) — actively maintained successor to enum4linux. |
+| SharpHound | `sharphound` | download |  | Official native Windows BloodHound collector — an OPSEC-tunable alternative to the Python ingestor for on-host collection. |
+| RustHound-CE | `rusthound` | download | M | Cross-platform (Rust) BloodHound Community Edition collector — runs from a Linux attack box, no Windows foothold needed. |
+| SOAPHound | `soaphound` | git clone |  | Collects AD data via Active Directory Web Services (ADWS) instead of direct LDAP — a quieter network footprint. C#, run on Windows. |
+| SOAPy | `soapy` | pipx | M | Offensive Active Directory Web Services (ADWS) interaction over a SOCKS5 proxy — enumerate/act through ADWS from a pivot instead of direct LDAP. |
+| adwsdomaindump | `adwsdomaindump` | pipx / git clone | M | Dumps Active Directory information via ADWS (SOAP) rather than LDAP, for a quieter, more evasion-friendly collection footprint. |
+| Rubeus | `rubeus` | git clone | M | Kerberos ticket abuse toolkit (ticket requests/renewal, kerberoasting, ASREPRoasting, ticket harvesting) — .NET, standard Impacket companion. |
+| smbmap | `smbmap` | pipx |  | Enumerates SMB share access/permissions across hosts, and can read/write/exec over shares with creds. |
+| windapsearch | `windapsearch` | git clone |  | Scripted LDAP enumeration (users, groups, privileged accounts, computers) from a Linux box with domain creds. |
+| mitm6 | `mitm6` | pipx | N | IPv6 DNS takeover (rogue DHCPv6 + WPAD) to coerce auth for relaying — pairs with ntlmrelayx. |
+| TREVORspray | `trevorspray` | pipx | M | Modular password sprayer (O365/external) with SSH-proxy IP rotation and lockout/MFA awareness. |
+| pypykatz | `pypykatz` | pipx |  | Pure-Python Mimikatz — parses LSASS minidumps, SAM/SECURITY/SYSTEM hives, and DPAPI offline (no binary on target). |
+| lsassy | `lsassy` | pipx |  | Remotely dumps and parses LSASS across many hosts (also a NetExec module) to harvest credentials at scale. |
+| DonPAPI | `donpapi` | pipx |  | Mass DPAPI secret harvesting across hosts (browser creds, saved RDP/WiFi, vaults) — needs local admin on targets. |
+| HEKATOMB | `hekatomb` | pipx |  | Domain-wide DPAPI harvesting — pulls every machine/user DPAPI blob via the domain backup key and decrypts offline. |
+| PowerSploit (PowerView/PowerUp) | `powersploit` | git clone |  | Classic PowerShell offensive suite — provides PowerView (AD recon/ACL abuse/user hunting), PowerUp (local privesc checks) and Get-GPPPassword. |
+| Nishang | `nishang` | git clone |  | PowerShell offensive framework (shells, Invoke-Mimikatz, enumeration, exfil) for Windows post-exploitation. |
+| Powermad | `powermad` | download |  | Windows-native machine-account creation/management (New-MachineAccount) — the setup step for RBCD attacks. |
+| pyldapsearch | `pyldapsearch` | pipx |  | Runs ad-hoc LDAP queries and logs them in a format BOFHound can convert to BloodHound JSON — the Linux companion to bofhound. |
+| PetitPotam | `petitpotam` | git clone |  | MS-EFSR authentication coercion (classic PetitPotam) — forces a DC/host to authenticate to you for relaying. |
+| krbrelayx | `krbrelayx` | git clone |  | Kerberos relay / unconstrained-delegation TGT capture, plus addspn.py / dnstool.py / printerbug.py / dementor.py helpers. |
+| SpoolSample | `spoolsample` | git clone |  | MS-RPRN (Print Spooler) authentication coercion from Windows (.NET). |
+| DFSCoerce | `dfscoerce` | git clone |  | MS-DFSNM authentication coercion (works when the print spooler is disabled; DFS runs on DCs). |
+| ShadowCoerce | `shadowcoerce` | git clone |  | MS-FSRVP (shadow-copy) authentication coercion — another spooler-off fallback. |
+| WebclientServiceScanner | `webclientservicescanner` | pipx |  | Checks which hosts have the WebClient (WebDAV) service running — prime targets for HTTP-based relay coercion. |
+| PlumHound | `plumhound` | git clone | N | Turns a live BloodHound/Neo4j graph into HTML/CSV reports via canned queries — needs BloodHound + Neo4j running first. |
+| PingCastle | `pingcastle` | download |  | AD security maturity/health audit with a scored HTML report (Windows, run against the domain). |
+| SharpLDAPMonitor | `sharpldapmonitor` | git clone |  | Real-time monitoring of LDAP object/attribute changes in a domain (C#, plus Python/PowerShell versions in the repo). |
+| SCCMHound | `sccmhound` | git clone |  | Collects SCCM/MCM data (local-admin and session info) into BloodHound — uses a SharpHoundCommon submodule, so clone --recursive. |
+| Sift | `sift` | git clone |  | Hunts secrets/sensitive data across filesystems, SMB, AD, and M365 (cross-platform Go CLI). |
+| Certify | `certify` | git clone | M | GhostPack ADCS enumeration/abuse (find vulnerable templates, request/forge certs) — Windows (.NET). |
+| ForgeCert | `forgecert` | git clone |  | GhostPack tool to forge client-auth certs from a stolen CA key (ADCS golden-cert attack) — Windows (.NET). |
+| Stifle | `stifle` | git clone |  | Writes explicit certificate mappings to altSecurityIdentities (ESC14 abuse) — Windows (.NET). |
+| ADCSPwn | `adcspwn` | git clone |  | Relays a coerced machine-account auth to the ADCS web-enrollment endpoint to obtain a cert (needs a WebClient target). |
+| Add-AltSecIDMapping.ps1 | `add_altsecidmapping` | git clone |  | SpecterOps ESC14 toolkit — writes an explicit X509 cert mapping to a victim's altSecurityIdentities attribute. |
+| Whisker | `whisker` | git clone |  | Windows-native Shadow Credentials (writes msDS-KeyCredentialLink) — the on-host counterpart to pywhisker. |
+| noPac | `nopac` | git clone |  | CVE-2021-42278/42287 (sAMAccountName spoofing) — impersonates a DC to DCSync/escalate to Domain Admin (lab/ROE only). |
+| sam-the-admin | `sam_the_admin` | git clone |  | Alternate automated exploit for the same CVE-2021-42278/42287 (sAMAccountName) chain. |
+| SharpSCCM | `sharpsccm` | git clone |  | SCCM/MECM recon and abuse (NAA/credential extraction, client-push coercion) — Windows (.NET). |
+| PXEThief | `pxethief` | git clone |  | Steals and cracks SCCM PXE boot-media secrets (media variables, NAA creds). |
+| CMLoot | `cmloot` | git clone |  | Mines SCCM distribution-point shares for files and credentials (Python port). |
+| DSInternals | `dsinternals` | download |  | Offline NTDS.dit parsing and AD credential/attribute analysis (PowerShell module, Windows). |
+| ADCSTemplate | `adcstemplate` | git clone |  | PowerShell module to export/create AD CS certificate templates — handy for standing up (or studying) vulnerable templates in a lab. |
+
+### Privilege Escalation (`privesc`) — 8
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| PEASS-ng (linPEAS/winPEAS) | `peass_ng` | git clone | N | The canonical automated priv-esc enumeration pair — linPEAS.sh runs as-is, winPEAS ships prebuilt .exe binaries in the same repo. |
+| pspy | `pspy` | download |  | Root-less Linux process/cron monitoring — catches scheduled-task and cron-based privesc paths without needing privileges to view them. |
+| linux-exploit-suggester | `linux_exploit_suggester` | git clone |  | Suggests known local-privesc kernel/CVE exploits based on the target's kernel version and installed packages. |
+| Seatbelt | `seatbelt` | git clone |  | .NET Windows situational-awareness/privesc-check tool (GhostPack) — patch level, AV, autologon creds, tokens, etc. |
+| PrivescCheck | `privesccheck` | git clone |  | PowerShell equivalent of winPEAS/PowerUp — useful on hosts where dropping a .NET binary is too loud. |
+| PrintSpoofer | `printspoofer` | download |  | Abuses SeImpersonatePrivilege via the print spooler named pipe to escalate a service account to SYSTEM (Windows). |
+| RawCopy | `rawcopy` | git clone |  | Raw-copies locked files (NTDS.dit, SAM/SYSTEM hives) using SeBackupPrivilege (Windows). |
+| Set-UserRights.ps1 | `set_userrights` | git clone |  | PowerShell to enumerate/assign Windows user-rights assignments (e.g. grant SeBackup/SeImpersonate) for privesc. |
+
+### Command & Control / Shells (`c2`) — 11
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Penelope | `penelope` | pipx | M | Modern netcat replacement / shell handler for RCE post-exploitation — auto-upgrades shells, logging, more. |
+| Sliver C2 | `sliver` | apt | M | Full-featured, open-source C2 framework (Cobalt Strike-style implants, cross-platform). |
+| rlwrap | `rlwrap` | apt | M | Readline wrapper — gives raw netcat shells command history and arrow-key line editing before you upgrade them. |
+| PHP Reverse Shell | `php_reverse_shell` | download | M | Single-file PHP reverse shell script for web app RCE / file upload exploitation. |
+| Netcat64 (Windows) | `netcat64` | download | M | Static nc64.exe binary for Windows targets — reverse/bind shells on hosts with no netcat installed. |
+| Chisel | `chisel` | download | N | Single-binary fast TCP/UDP tunneling over HTTP — pairs with Ligolo-ng for pivoting into hosts already reached via C2. |
+| Donut | `donut` | git clone |  | Converts PE/.NET assemblies into position-independent shellcode — used to build custom Sliver stagers/loaders. |
+| Evilginx | `evilginx` | git clone |  | Reverse-proxy phishing framework for session/token capture (bypasses simple MFA) — often the initial-access step feeding a C2 op. |
+| pypsrp | `pypsrp` | custom |  | Python PowerShell Remoting Protocol client (WinRM over NTLM/Kerberos/CredSSP) — installed into its own venv since it is a library, not a CLI. |
+| Hydra | `hydra` | apt | N | THC-Hydra parallel network login brute-forcer (RDP/WinRM/SSH/HTTP and many more). |
+| Crowbar | `crowbar` | git clone |  | Brute-force tool aimed at protocols hydra handles poorly — notably RDP and key-based SSH/OpenVPN. |
+
+### Pivoting & Tunneling (`pivot`) — 4
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Ligolo-ng | `ligolo_ng` | download | M | Tunneling/pivoting tool using TUN interfaces — reach internal networks through a compromised host. |
+| rdp2tcp | `rdp2tcp` | git clone |  | Tunnels TCP forwards over an existing RDP virtual channel — pivot through a host you can only reach via RDP. |
+| Remmina | `remmina` | apt | N | GTK remote-desktop client with saved profiles — RDP (via FreeRDP), VNC, SSH and SPICE. |
+| xfreerdp3 (FreeRDP 3) | `xfreerdp3` | apt | N | FreeRDP 3 command-line RDP client — scriptable, /pth pass-the-hash (Restricted Admin), drive redirection. |
+
+### Reconnaissance & Scanning (`recon`) — 8
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Naabu | `naabu` | go install (+ libpcap-dev) | N M | Fast Go-based port scanner from ProjectDiscovery — built for chaining into other recon tools. |
+| masscan | `masscan` | apt | N | Internet-scale async TCP port scanner — scans whole ranges in minutes (needs root/raw sockets; keep --rate sane on a client network). |
+| Gobuster | `gobuster` | apt | N | Fast Go-based directory/DNS/vhost brute-forcer. |
+| Dirsearch | `dirsearch` | apt | M | Directory/file brute-forcer for web content discovery. |
+| SMB_Killer.py | `smb_killer` | download | M | Forces SMB signing-off targets to respond, useful for relay-attack setup validation. |
+| UDPz | `udpz` | git clone | M | Docker-based UDP service scanner/prober — installs a native-feeling 'udpz' wrapper command backed by a container. |
+| RustScan | `rustscan` | download |  | Ultra-fast Rust port scanner that pipes open ports straight into nmap for service/script scanning. |
+| Nessus Essentials | `nessus` | download |  | Tenable Nessus vulnerability scanner (web UI at https://localhost:8834) — best-effort install of the latest Debian amd64 build + nessusd service. |
+
+### Web & File Transfer (`web`) — 1
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Updog | `updog` | pipx | M | SimpleHTTPServer replacement with upload support, ad hoc SSL, and basic auth — quick file transfer during engagements. |
+
+### Windows Post-Exploitation Binaries (`winpostex`) — 3
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Mimikatz | `mimikatz` | download | M | Credential extraction tool for Windows (LSASS dumping, Kerberos ticket abuse, etc.). |
+| LaZagne | `lazagne` | download | M | Retrieves passwords stored locally on a Windows host (browsers, WiFi, mail clients, etc.). |
+| Sysinternals Suite | `sysinternals` | download | M | Microsoft's official Windows admin/troubleshooting toolset — useful for living-off-the-land style operations. |
+
+### Cloud (AWS) (`cloud`) — 2
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| AWS CLI | `aws_cli` | download |  | Official AWS command-line tool — credentials/session setup that Pacu and most AWS attack tooling build on top of. |
+| Pacu | `pacu` | git clone |  | AWS exploitation framework (Rhino Security Labs) — enumeration, privesc, persistence, and exfil modules against an AWS account. |
+
+### OPSEC (`opsec`) — 1
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| proxychains-ng | `proxychains_ng` | apt | N | Force any TCP client through a SOCKS/HTTP proxy chain — routes tools through your pivots/C2 egress. |
+
+### System & Quality of Life (`system`) — 3
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| Sublime Text | `sublime_text` | apt |  | Text editor, useful for quick script edits/report writing outside a full IDE. |
+| Terminator | `terminator` | apt |  | Multi-pane terminal emulator — split/tile many tool sessions side by side in one window. |
+| System Update (reminder) | `system_update` | custom |  | Not automated on purpose — prints the commands to run yourself: apt update/upgrade + updatedb. |
+
+### System Optimization (VM/Bare-Metal) (`optimize`) — 3
+
+| Tool | Key | Method | Tags | What it does |
+|---|---|---|---|---|
+| VM Guest Tools | `vm_guest_tools` | apt |  | Installs the guest-additions package matching the detected hypervisor (VMware/VirtualBox/QEMU-KVM). No-op on bare metal. |
+| Disable Power Management | `disable_power_mgmt` | custom |  | Disables screen blanking/suspend/lock on GNOME or XFCE — keeps long-running engagement sessions from locking the screen. |
+| Silence PC Speaker | `silence_pcbeep` | custom |  | Blacklists the pcspkr kernel module so terminal bells stop making noise. |
+
+### What `newvm` (option N) installs from this catalog
+
+`NEWVM_TOOLS`: `impacket_stable`, `impacket`, `netexec`, `peass_ng`, `chisel`, `proxychains_ng`, `mitm6`, `amass`, `sqlmap`, `hydra`, `wfuzz`, `ffuf`, `gobuster`, `enum4linux_ng`, `theharvester`, `plumhound`, `remmina`, `xfreerdp3`, `masscan`, `naabu`.
+After the system fixes and base packages, `sys_newvm_tools` runs
+`install_tool` on each of these; then, if you answer yes, `sys_my_toolset`
+does the same for every key in `MY_TOOLSET`. A tool in both lists is simply
+skipped the second time.
+
+
+---
+
+## 13. Uninstall
+
+`./redforge uninstall <tool>` (also `<category> <tool>`; in the menu, `U` on the main screen asks for a tool name or key, and `u<number>` inside a category removes that tool)
+reverses an install using the tool's own `TOOL_CHECK`, shows a plan, and asks
+before touching anything. `--yes` skips the prompt (needed when not on a TTY),
+`--dry-run` only prints the plan. The code is `uninstall_tool`,
+`_uninst_plan`, `_uninst_rm` and `_uninst_path_ok`.
+
+`_uninst_plan` turns each present check token into an action:
+
+| Check token | Action |
+|---|---|
+| `apt:<pkg>` | `sudo apt-get remove -y` (never purge, never autoremove) |
+| `pipx:<name>` | `pipx uninstall <name>` |
+| `file:<path>` | `rm -rf` the path (for `…/.git` the clone's folder) |
+| `cmd:<bin>` | a user-installed binary is deleted; a binary inside a pipx venv becomes `pipx uninstall`; a distro-owned binary becomes `apt remove` of the owning package (`dpkg -S`) |
+| `func:` | BloodHound: apt package plus the docker-compose folder (stack stopped, volumes kept). VM guest tools: reported only |
+
+**Safety rails**
+- Deletion is allowed only inside `$TOOLS_DIR`, `~/.local/bin`, `~/.local/share`,
+  `~/go/bin`, `~/.cargo/bin` and `/usr/local/bin`. The shared folders
+  `windows-bins`, `windows-scripts` and `shells` themselves are never removed,
+  only individual files inside them. Anything else is printed as `manual` and left alone.
+- Before an apt remove, `apt-get -s remove` simulates it. The step is skipped
+  if it would remove a `kali-*`/`parrot-*` metapackage, more than 8 packages,
+  or any package outside the tool's own family (`remmina-*` may go with
+  `remmina`, but `python3-httpx` taking `hexstrike-ai` with it is refused).
+- Symlinks in `~/.local/bin`, `/usr/local/bin` and `~/go/bin` that pointed into
+  a removed folder are deleted too.
+- After removal the install check runs again; if the tool is still detected
+  (for example a `manual` item), it says so and returns non-zero.
+
+**Check fixes made while building this.** `httpx` used to be detected via
+`cmd:httpx`, which matched Python's own `httpx` CLI from `python3-httpx`; it now
+checks `httpx-toolkit` or `~/go/bin/httpx`. Penelope's pipx name is
+`penelope-shell-handler`, not `penelope`.
+
+---
+
+## 14. Unattended runs, logging and sudo handling
+
+Added so `newvm` can run unattended on a fresh VM and so a long run leaves a
+record. All of it is near the top of the script (the helpers) or in
+`sys_new_vm_setup`.
+
+**`sudo` shim.** `sudo()` is a function (exported, so `bash -c '… sudo …'`
+steps inherit it). For `apt-get`/`apt` it runs
+`env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold …`;
+for `dpkg` it adds the same env; flags (`sudo -v`, `-n`, `-u`) go to the real
+sudo; and when already root it just runs the command. Because it shadows
+`sudo`, checks for the real binary use `type -P sudo`, not `command -v sudo`.
+
+**Lock wait.** `apt_wait_lock` polls `fuser` on the dpkg/apt lock files for up
+to 5 minutes before the first tool install, `apt update` and `fix-missing`.
+
+**`--yes` (`ASSUME_YES`).** Also accepted as `-y` and `--auto`. `_ask_yn`
+returns its default answer; `sys_new_vm_setup` skips the "Proceed?" prompt,
+installs the personal toolset and never offers root login; the container-engine
+chooser takes its default; the docker-shim replacement prompt stays "no".
+`uninstall` already used the flag to skip its confirmation.
+
+**Run log.** `rf_log_open` creates `~/redforge-logs/redforge-<time>.log` on the
+first real `run_step` (never in dry-run, never for read-only commands).
+`run_step` records OK/FAIL, the step name and its captured output (last 200
+lines on success, everything on failure) and appends failures to `RUN_FAILED`.
+`info`/`warn`/`error`/`step` also append once the log exists. The EXIT trap
+prints the log path.
+
+**End-of-run report.** `report_begin` clears `RUN_FAILED` and turns on tool
+tallying; `run_report` prints the tool summary, the failed steps and the log
+path, and returns 1 if anything failed. It is called by `sys_new_vm_setup`,
+the `fix-missing` and `my-toolset` commands and menu option `F`, so the exit
+code of `./redforge newvm` reflects failures.
+
+**Sudo re-launch.** After argument parsing, if the script is root, `SUDO_USER`
+is set to a non-root user and `REDFORGE_REEXEC` isn't set, it execs itself as
+that user (`sudo -u <user> -H env REDFORGE_REEXEC=1 …` with the original
+arguments). A real root login (no `SUDO_USER`) and `identity` are left alone.
+
+**Uninstall failures.** `uninstall_tool` now tracks every removal step and
+reports "uninstall incomplete" instead of success when one fails, even if the
+install check no longer matches (a half-deleted folder can lose its `.git`).
+
+## 15. Pinned and verified downloads
+
+Fragile downloads — GitHub release binaries, raw scripts, `git clone`s, `pipx git+` installs, `go install`s and apt signing keys — are pinned in **`redforge.pins`** (plain data next to the script, never executed; override with `REDFORGE_PINS`). Every pinned file is fetched from an immutable URL (release tag or commit) and its **sha256 must match**, otherwise nothing is installed and the run exits non-zero. Git repos are checked out at the pinned commit, Go packages are installed at the pinned version (Go also verifies module hashes against sum.golang.org), and apt keys must match a pinned fingerprint.
+
+| Command / flag | What it does |
+|---|---|
+| `./redforge pins list` | Show every pin |
+| `./redforge pins check` | Verify every pin still resolves (URLs alive, commits/versions exist, key fingerprints unchanged) |
+| `./redforge pins update [--missing] [filter]` | Re-resolve pins to what upstream serves **now** — review the diff before trusting it (a `.bak` is kept) |
+| `--latest` | Ignore pins for this run; downloads are checked against GitHub's own release digest when it publishes one |
+| `--strict` | Refuse any download that has no pin/checksum to check it against |
+| `--allow-unverified` | Allow running an unpinned vendor install script (it is never piped to a shell — you see its sha256 and approve it first) |
+
+Honest limits: hashes are **trust-on-first-use** as of the day they were pinned (GitHub-recorded digests were used where the release had them, e.g. PEASS-ng; older releases were hashed on download). A pin proves "same bytes as when pinned", not "safe". Items that change constantly on purpose (Sysinternals, AWS CLI, Chrome, Kali keyring) are listed as `rolling`. Anything installed without a pin is listed at the end of the run and in the log. Sliver now installs from apt when available instead of `curl | sudo bash`.
+
+## 16. CI
+
+`.github/workflows/ci.yml` runs on every push/PR and weekly (upstream links rot while nobody pushes):
+
+| Job | Checks |
+|---|---|
+| **lint** | `bash -n`; `shellcheck --severity=warning` (config in `.shellcheckrc`); `ci/pins-lint.sh`; dry-run smoke tests (`version`, `help`, `list`, `pins list`, `--dry-run newvm/install-all/fix-missing/my-toolset`) |
+| **urls** | `./redforge pins check` (every URL answers, commits/versions exist, apt key fingerprints unchanged) and `ci/pins-verify.sh` (re-downloads every pinned file and compares its sha256) |
+
+`ci/pins-lint.sh` is offline and also runs locally: it validates the format of `redforge.pins` and fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`. The `urls` job can fail because upstream moved or changed a file rather than because of your commit — that is the point; review it, then `./redforge pins update <filter>`.
+
+## 17. Bare metal and CPU architecture
+### Bare-metal safety
+
+Nothing that weakens or reconfigures the machine runs silently on real hardware. On bare metal
+these ask first and default to *no* (and `--yes` keeps the *no*): `mitigations=off` (grub),
+disabling sleep/lid/screen lock, SMBv1 client support (`smb.conf`), the legacy-SSH-algorithms
+client config, and the optional NVIDIA driver / TLP / Wi-Fi-injection drivers. `/etc/fstab` is never
+edited on bare metal (and `binfmt_misc` is left alone when systemd already mounted it). Files that
+are edited get a one-time `*.redforge.bak` copy next to them. To opt in deliberately use
+`./redforge fix grub|smb|ssh` — running the fix yourself counts as consent. Identity changes warn
+that there is no VM snapshot to roll back; `newvm` prints what it will and won't touch, and
+`./redforge hardware` offers Timeshift.
+
+### CPU architecture
+ Prebuilt binaries are picked per architecture (`doctor` shows it). On
+**arm64**, bloodhound-cli, RustHound-CE, Chisel, Ligolo-ng and the AWS CLI use their arm64 builds
+(each pinned and checksum-verified); GoPhish, Nessus and RustScan's upstream `.deb` have no ARM
+build and are skipped with a hint (RustScan installs from apt when the distro carries it).
+`REDFORGE_ARCH=arm64` forces the arm64 selection logic for testing on an x86 box.

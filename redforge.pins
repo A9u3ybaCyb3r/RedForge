@@ -1,0 +1,145 @@
+# redforge.pins — checksums and pins for every download redforge makes that can change under you.
+# Plain data, one entry per line; this file is NEVER executed. Review diffs to it like code.
+#
+#   dl      <url-used-in-script>  <immutable-url>  <sha256>           file download
+#   gh      <owner/repo> <asset-regex> <immutable-url> <sha256>      release asset found by pattern
+#   git     <repo-url> <commit>                                      git clone / pipx git+ install
+#   go      <go-package> <version>                                   go install (go also verifies sum.golang.org)
+#   key     <key-url> <fingerprint>                                  apt signing key (trust anchor: never auto-updated)
+#   rolling <url>                                                    changes constantly; HTTPS-only on purpose
+#
+# A '-' means "not resolved yet". Resolve with:   ./redforge pins update --missing
+# Refresh everything to upstream's current state: ./redforge pins update      (then review the diff!)
+# Verify nothing has disappeared:                 ./redforge pins check
+# Skip pinning for one run:                       ./redforge --latest ...     (checked against GitHub's own digests)
+
+# ── apt signing keys (fingerprints are the trust anchor — change only on purpose) ──
+key https://download.sublimetext.com/sublimehq-pub.gpg 1EDDE2CDFC025D17F6DA9EC0ADAE6AD28A8F901A
+key https://packages.microsoft.com/keys/microsoft.asc BC528686B50D79E339D3721CEB3E94ADBE1229CF
+
+# ── deliberately unpinned: these change constantly or are trust anchors verified elsewhere ──
+rolling https://download.sysinternals.com/files/SysinternalsSuite.zip
+rolling https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+rolling https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip
+rolling https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+rolling https://archive.kali.org/archive-keyring.gpg
+
+# ── downloads, release assets, git repos and go packages ──
+gh SpecterOps/SharpHound SharpHound_v[0-9.]*_windows_x86\.zip https://github.com/SpecterOps/SharpHound/releases/download/v2.18.0/SharpHound_v2.18.0_windows_x86.zip e2338709ee9d4b11c17ae965dfec121a97927c4510b0a32f7a48e5b0a082c169
+gh RustScan/RustScan rustscan\.deb\.zip https://github.com/bee-san/RustScan/releases/download/2.4.1/rustscan.deb.zip 9606f9a4b2ed3b46e6f23d3f5e135e9920ab81ba30af576ac3b68fb6702eeb6a
+dl https://github.com/SpecterOps/bloodhound-cli/releases/latest/download/bloodhound-cli-linux-amd64.tar.gz https://github.com/SpecterOps/bloodhound-cli/releases/download/v0.2.1/bloodhound-cli-linux-amd64.tar.gz 2f932d8174f3ed69adf38a8ae94fa58f56d92fadecae8e240f767bb88d449983
+dl https://raw.githubusercontent.com/ShutdownRepo/pywhisker/refs/heads/main/pywhisker/pywhisker.py https://raw.githubusercontent.com/ShutdownRepo/pywhisker/76d7e5d366d64ee79edc30e62e1b1274c9300ce4/pywhisker/pywhisker.py df4b2277c59a49545b56ed9acd91a1e66e1894706910cad86c8a46d3bee5d840
+dl https://raw.githubusercontent.com/ShutdownRepo/targetedKerberoast/refs/heads/main/targetedKerberoast.py https://raw.githubusercontent.com/ShutdownRepo/targetedKerberoast/5857fb41300e934068f500fa545b2f005be0df11/targetedKerberoast.py 29aacdd2ff7ea1e7ca85723b54780ea68bd6573a464b1f836116387c75ec23bd
+dl https://raw.githubusercontent.com/dafthack/DomainPasswordSpray/master/DomainPasswordSpray.ps1 https://raw.githubusercontent.com/dafthack/DomainPasswordSpray/7c4b3ea421facc264a4898199f4fabb5697bda00/DomainPasswordSpray.ps1 bc11725508647db65d34def9d38ab690c66ed38a4f37d06c2cb9f131e34f6957
+dl https://github.com/Group3r/Group3r/releases/latest/download/Group3r.exe https://github.com/Group3r/Group3r/releases/download/1.0.69/Group3r.exe 8f71cf000b5092e214f6e52470b702ce662ad2ed0deff86c26728a0e3532ef25
+dl https://raw.githubusercontent.com/eversinc33/Invoke-Pre2kSpray/main/Pre2kSpray.ps1 https://raw.githubusercontent.com/eversinc33/Invoke-Pre2kSpray/8f44af80fc343502ad67a848766dd6a5bbac8b38/Pre2kSpray.ps1 2e484e42b1ec441c51a7ffbf873281048ca1918e542e484ba1bf0fdc93edafa7
+dl https://github.com/g0h4n/RustHound-CE/releases/latest/download/rusthound-ce-Linux-gnu-x86_64.tar.gz https://github.com/g0h4n/RustHound-CE/releases/download/v2.5.53/rusthound-ce-Linux-gnu-x86_64.tar.gz 49e0015384e5fbde68b04f9a36a8794117f86835875b4726874ec2bab87b61fd
+dl https://raw.githubusercontent.com/ivan-sincek/php-reverse-shell/refs/heads/master/src/reverse/php_reverse_shell.php https://raw.githubusercontent.com/ivan-sincek/php-reverse-shell/9d9df91c1a82422079467454014ce58b6a274154/src/reverse/php_reverse_shell.php 3d91abd9fcc9a2602231d0a554ddc1dcf0d8b8d63d4d2cb5fefd66d1fa340b11
+dl https://github.com/int0x33/nc.exe/raw/refs/heads/master/nc64.exe https://github.com/int0x33/nc.exe/raw/fa87aa42c460d34966efb998a1788efca6db11a7/nc64.exe 3e59379f585ebf0becb6b4e06d0fbbf806de28a4bb256e837b4555f1b4245571
+dl https://raw.githubusercontent.com/overgrowncarrot1/SMB_Killer/refs/heads/main/SMB_Killer.py https://raw.githubusercontent.com/overgrowncarrot1/SMB_Killer/65bd1640873f184f05df5276cb0d78f2fc4981fa/SMB_Killer.py cc2080c76d851b322508f22234e402bcd36b023f3d4870ee0b81c7cc5ae9771a
+dl https://github.com/gentilkiwi/mimikatz/releases/download/2.2.0-20220919/mimikatz_trunk.zip https://github.com/gentilkiwi/mimikatz/releases/download/2.2.0-20220919/mimikatz_trunk.zip 7accd179e8a6b2fc907e7e8d087c52a7f48084852724b03d25bebcada1acbca5
+dl https://github.com/AlessandroZ/LaZagne/releases/download/v2.4.7/LaZagne.exe https://github.com/AlessandroZ/LaZagne/releases/download/v2.4.7/LaZagne.exe dc06d62ee95062e714f2566c95b8edaabfd387023b1bf98a09078b84007d5268
+dl https://github.com/DominicBreuker/pspy/releases/latest/download/pspy64 https://github.com/DominicBreuker/pspy/releases/download/v1.2.1/pspy64 c93f29a5cc1347bdb90e14a12424e6469c8cfea9a20b800bc249755f0043a3bb
+dl https://github.com/itm4n/PrintSpoofer/releases/latest/download/PrintSpoofer64.exe https://github.com/itm4n/PrintSpoofer/releases/download/v1.0/PrintSpoofer64.exe 8524fbc0d73e711e69d60c64f1f1b7bef35c986705880643dd4d5e17779e586d
+dl https://raw.githubusercontent.com/Kevin-Robertson/Powermad/master/Powermad.ps1 https://raw.githubusercontent.com/Kevin-Robertson/Powermad/3ad36e655d0dbe89941515cdb67a3fd518133dcb/Powermad.ps1 3e0009375dafae4f4977c85be5f33ca3f1cd0903815053c0307cd32bd59abd49
+dl https://raw.githubusercontent.com/dirkjanm/PKINITtools/refs/heads/master/gettgtpkinit.py https://raw.githubusercontent.com/dirkjanm/PKINITtools/0f0cfa542b0348609ad494713e84744234b2d3b0/gettgtpkinit.py 69f379c4d9f373cb0f4b9933a2ae01fa5e6c232062219014d6aebf681479774a
+dl https://raw.githubusercontent.com/dirkjanm/PKINITtools/refs/heads/master/getnthash.py https://raw.githubusercontent.com/dirkjanm/PKINITtools/0f0cfa542b0348609ad494713e84744234b2d3b0/getnthash.py b2a8317bc529a4f30b1ab604e64822a7336b6d7b6c03552128e0d67333c9ea98
+dl https://raw.githubusercontent.com/dirkjanm/PKINITtools/refs/heads/master/gets4uticket.py https://raw.githubusercontent.com/dirkjanm/PKINITtools/0f0cfa542b0348609ad494713e84744234b2d3b0/gets4uticket.py 1ccf444857eb6d43026a843ce7a7a32cea43d94008785e37c6540610c6241518
+dl https://raw.githubusercontent.com/SpecterOps/BloodHound/main/examples/docker-compose/docker-compose.yml https://raw.githubusercontent.com/SpecterOps/BloodHound/51c4efc9b8c49ea46a7ef41d0935076cf3f64916/examples/docker-compose/docker-compose.yml 6622888d5d94cee46f208d48e83bfcf01461651f79f41efa74049c005b7ec668
+dl https://raw.githubusercontent.com/nmap/nmap/master/scripts/clamav-exec.nse https://raw.githubusercontent.com/nmap/nmap/049fc8a3ff9c36a6830f2edcc17f87bee7e9ae35/scripts/clamav-exec.nse 34c7b72531cc6aa6b073c2a23c17903a2ff6b1e96d9419cc6536bdf91da020c9
+dl https://raw.githubusercontent.com/nmap/nmap/master/scripts/http-shellshock.nse https://raw.githubusercontent.com/nmap/nmap/049fc8a3ff9c36a6830f2edcc17f87bee7e9ae35/scripts/http-shellshock.nse 8593318a088dd8d400fc5da99bedd8ed5512ec81efaaa054430c27baf47c4662
+dl https://github.com/Neolex-Security/WaybackRust/releases/download/v0.2.12/waybackrust-x86_64-unknown-linux-gnu.tar.gz https://github.com/Neolex-Security/WaybackRust/releases/download/v0.2.12/waybackrust-x86_64-unknown-linux-gnu.tar.gz 583f17de1b2f361680fb4b468dcfc78e76a52adc25e08c0513f92fada64db512
+dl https://old.kali.org/kali/pool/main/s/spike/spike_2.9-1kali6_amd64.deb https://old.kali.org/kali/pool/main/s/spike/spike_2.9-1kali6_amd64.deb cd0a8895f267c3f36c5674dbd489e1105bbeabba86650c437fd98db4a6b0252a
+gh jpillora/chisel linux_amd64\.gz https://github.com/jpillora/chisel/releases/download/v1.12.0/chisel_1.12.0_linux_amd64.gz f3f180f1d93aa72cce4e6386f98cc06569a0146fbd65eb4423cf83e6434bcfe6
+gh nicocha30/ligolo-ng proxy_[^"]*_linux_amd64\.tar\.gz https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_proxy_0.9.3_linux_amd64.tar.gz 751ba2694dc001ad4c3ea5fba8445cb5c5cc54638f592cf7d073d6aefa8a2a9a
+gh nicocha30/ligolo-ng agent_[^"]*_windows_amd64\.zip https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_agent_0.9.3_windows_amd64.zip c90118d87cbd0ba30e02367b8f6e7433bdafd9313b13b1a5c932364b29fd238f
+gh gophish/gophish linux-64bit\.zip https://github.com/gophish/gophish/releases/download/v0.12.1/gophish-v0.12.1-linux-64bit.zip 44f598c1eeb72c3b08fa73d57049022d96cea2872283b87a73d21af78a2c6d47
+gh vletoux/pingcastle \.zip https://github.com/netwrix/pingcastle/releases/download/4.1.2.0/PingCastle_4.1.2.0.zip 2bac3ef6fcb8f9eac2c578962b5b7be155c05c4a179e8cce49fd00d26b7e114c
+gh MichaelGrafnetter/DSInternals \.zip https://github.com/MichaelGrafnetter/DSInternals/releases/download/v7.2/DSInternals_v7.2.zip 867d397c5bde61adad5d974c81c6ab54737b532d85cff31886becea8b05b3461
+gh NationalSecurityAgency/ghidra \.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+git https://github.com/synacktiv/SCCMSecrets.git 5488158d097a7f76b879e0e5db7d9e123380fd7a
+git https://github.com/garrettfoster13/pre2k.git 55b1c530cb6c49858e7a9d36afd33be7ba3c9e1e
+git https://github.com/Kevin-Robertson/Inveigh 7aea2e7213c9e89ad13fb132d048cf589c6a03f7
+git https://github.com/GhostPack/Rubeus 74215f68ea70bd6a66c008da91bf5fe21d20b154
+git https://github.com/adrecon/ADRecon d2ba12c71aef40e07cfe6be6fd98e94f2406b85c
+git https://github.com/NetSPI/AD-PathFinder.git 8a30308e67373de49c2011db3954e6de5586da28
+git https://github.com/4ndr34z/prenum b7d92f406e0b1d94cdb63f9c615e8eecd246273a
+git https://github.com/SecuraBV/Timeroast ec58a2a6ca7bedccc82d467bda906b7901b612c9
+git https://github.com/FalconForceTeam/SOAPHound 818a0b5add9d70c3d210f0ddcde781a85cd0cba2
+git https://github.com/mverschu/adwsdomaindump cf64e95df3029659da786a809467f480b27efa6c
+git https://github.com/TheWover/donut.git 47758d787209dd1744f58c140102ac91b649df16
+git https://github.com/kgretzky/evilginx2.git 4c0988a1d9db4d172a185e979a38bfd0efdb5830
+git https://github.com/FalconOpsLLC/udpz.git d3dedb66727b9fea2140266f9df26c889518bf13
+git https://github.com/peass-ng/PEASS-ng.git 8cae1aea553a4b60a34ffaeb1c5068b3037258c0
+git https://github.com/mzet-/linux-exploit-suggester.git ac83741d8fd315ad5b3aae0cb3c32a715edee76a
+git https://github.com/GhostPack/Seatbelt 392171df84472591d4eae7ebd5b1cdc96ba91377
+git https://github.com/itm4n/PrivescCheck.git a3a75f67a3b2e1a1f1c971dd6cd25104ca906d3f
+git https://github.com/RhinoSecurityLabs/pacu.git 7dd34aa0856b2a964763a70be9dc9d78abc08a81
+git https://github.com/ticarpi/jwt_tool.git 3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b
+git https://github.com/s0md3v/XSStrike.git ab27955d367432f944d8f29897e09c15356e76f7
+git https://github.com/hmaverickadams/breach-parse 84c59a431917f5d9a3ec573e23086dc2f3a337b3
+git https://github.com/V-E-O/rdp2tcp 0a54991e669e8636b129a60e9ff5baa2fc91d1af
+git https://github.com/galkan/crowbar 4b563dca2885b3b62d7f84d23908beacbd382601
+git https://github.com/jschicht/RawCopy 0d8d690c0f0fe9d2c68c5fce02d26d0efa53459c
+git https://github.com/blakedrumm/SCOM-Scripts-and-SQL 0930946683889e9955b5dfaced0796cad8e6fa67
+git https://github.com/ropnop/windapsearch 7724ec4191d72ef6c26f59cf1ba61ea971718dea
+git https://github.com/PowerShellMafia/PowerSploit d943001a7defb5e0d1657085a77a0e78609be58f
+git https://github.com/samratashok/nishang d87229d2112456470ad30a50edbf312463f2b09a
+git https://github.com/topotam/PetitPotam c5d5221dc5e6aac3bc7de97a34fa8d89c2f1900b
+git https://github.com/dirkjanm/krbrelayx dd2294331affb46e1dfb5bd761b59fcfec8d5714
+git https://github.com/leechristensen/SpoolSample 688971e69cbe9240ea84bdd38f732dd9817110f8
+git https://github.com/Wh04m1001/DFSCoerce e6f50871f17a881039afad9836a136db17d30d2b
+git https://github.com/ShutdownRepo/ShadowCoerce b4376ffa6e404993e79d2bec6650aed6953d5bdb
+git https://github.com/PlumHound/PlumHound 2e4cd1deff6cefe111f94858c9fed3bb90e931fe
+git https://github.com/p0dalirius/LDAPmonitor 6f9dfcbaacd30d68d1f040c705c3b536722faa80
+git https://github.com/CrowdStrike/sccmhound 35709e57d2e2eda5f69ccc452c7cce9aa6a762e8
+git https://github.com/Stratus-Security/Sift defae31523ebfa2666f58f96a04dcb284e62b764
+git https://github.com/GhostPack/Certify ce9a4d27d2f18d391c141ebdc8cb82fa5f6b88e3
+git https://github.com/GhostPack/ForgeCert 998a0c6bcec430c46aeb1e527e434ce5f66512e1
+git https://github.com/logangoins/Stifle eeb42c5dedcada38694f6737f5415fbd8c91ef2f
+git https://github.com/bats3c/ADCSPwn df11f6607316f40f218cab43f36b6c922fb830bc
+git https://github.com/JonasBK/Powershell 026cd882a22080093c9012f4a2c22ee3b197db3b
+git https://github.com/eladshamir/Whisker 9a236c063e37f2d59c1637bdefcae6b4371bf466
+git https://github.com/Ridter/noPac 28465651f17467ae964723f637bf323ccdbb1aa1
+git https://github.com/WazeHell/sam-the-admin 1745bc9a0b680b2e2e66b7b2e3a65f52667bf1a9
+git https://github.com/Mayyhem/SharpSCCM d985c6931ee4901091ee98a7c1d80faf1b3d88a2
+git https://github.com/MWR-CyberSec/PXEThief 8c5bff07afd75096f0635392dcc7958a9d37567c
+git https://github.com/shelltrail/cmloot cfe1ae884e7ea224a44da8e9432fb8852e625e23
+git https://github.com/GoateePFE/ADCSTemplate fb4563a0646ed60368ba778f0060183c16164e27
+git https://github.com/DotNetRussell/BloodBash 0a7339b6171d9fa4a8150a67dbe3f40195c79894
+git https://github.com/Yaxxine7/ASRepCatcher 4b70dcaf09dc75b4c1b60965c883ada2128adf8c
+git https://github.com/c3c/ADExplorerSnapshot.py.git 4772430ced2e4c0bc3cdf21ad6b4f9428f32501c
+git https://github.com/logangoins/SOAPy 8b13636f99a063135fd672d022e6322efcbafbf9
+git https://github.com/brightio/penelope f72cd94c3793132c35cc2c87c28f0f6b8e4a6d79
+git https://github.com/Dionach/CMSmap.git 59dd0e2b3b0c751c6da2b0565374ab83c736b0e6
+git https://github.com/blacklanternsecurity/trevorspray 33637c4b5e565c157fc0ea9321197159b5246494
+git https://github.com/Hackndo/WebclientServiceScanner f0a73e67a35402d1dc7d342ed8889d129c96a48c
+go github.com/ropnop/kerbrute v1.0.3
+go github.com/projectdiscovery/naabu/v2/cmd/naabu v2.8.0
+go github.com/projectdiscovery/subfinder/v2/cmd/subfinder v2.17.0
+go github.com/rverton/webanalyze/cmd/webanalyze v0.4.6
+go github.com/sensepost/gowitness v0.0.0-20261011045312-601c84367aaf
+go github.com/tomnomnom/httprobe v0.1.2
+go github.com/tomnomnom/assetfinder v0.1.1
+gh peass-ng/PEASS-ng /linpeas.sh https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas.sh ae49c7569ca1733ff21ce3112b82e2d8f57e758d352252608314f8988a7989e8
+gh peass-ng/PEASS-ng /linpeas_darwin_amd64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_darwin_amd64 da3c1cc6e75c554dbfcfc81c6208fc47e8f34f35c5d5ca930e48eca4d9bbe423
+gh peass-ng/PEASS-ng /linpeas_darwin_arm64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_darwin_arm64 07704a820fa4c3e90057be43a2f99c2dd9cfa3b4861a3e0debe9c938fb45bdeb
+gh peass-ng/PEASS-ng /linpeas_fat.sh https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_fat.sh cc7f02ba3c95e9e69ad58c30835c62f74f099690dc8467fdd2e37d5f985f0ffb
+gh peass-ng/PEASS-ng /linpeas_linux_386 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_linux_386 bad783663cd1d291eecbd4f6b1af7ceed169b6cdc6cedc4ee33cc6248bfbfbe9
+gh peass-ng/PEASS-ng /linpeas_linux_amd64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_linux_amd64 8d7d0f060d545c6c28711e6512da6f863b586c775f2f2361ca743f7aa3f03b91
+gh peass-ng/PEASS-ng /linpeas_linux_arm https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_linux_arm e83c44ba3630e4419589d0ae61e74cd9902cd39732ddaa182f51c27e9cd4cf8e
+gh peass-ng/PEASS-ng /linpeas_linux_arm64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_linux_arm64 96e29c276c78eed5b2269ae5a7b47a74bdbc5b28a1c37b3143b33d84d79d114e
+gh peass-ng/PEASS-ng /linpeas_small.sh https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_small.sh 6baad0644800ab8d833da35e4abbafda27edf904b74dd2ef503a93fd9c4c1059
+gh peass-ng/PEASS-ng /winPEAS.bat https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEAS.bat cd45a0db52a7a887e34622c0af501cfcd67b65267517fe9964bd2d5af2e9d1a2
+gh peass-ng/PEASS-ng /winPEASany.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASany.exe 41e0f968f139527c08c8ccae3b59719a7878e770185d9af7ad6eab5e38764861
+gh peass-ng/PEASS-ng /winPEASany_ofs.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASany_ofs.exe dc1f59f8cbdd074604adc4122b1e43fe6c8e8071aa4d5a98b1eb2e3d5223e223
+gh peass-ng/PEASS-ng /winPEASx64.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASx64.exe 94b4ec442a69850ed2b6ab5af4d51796d101f550fe8cd42ea97d4c6bc51610d9
+gh peass-ng/PEASS-ng /winPEASx64_ofs.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASx64_ofs.exe d3fa52af27a1ee19b2e516773f12b149183927f07c0eaed2428546b8d44a5133
+gh peass-ng/PEASS-ng /winPEASx86.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASx86.exe 2a1fe65b0c82064499842533b79abedfeab6a53e72aba8799b3cf852fe143e28
+gh peass-ng/PEASS-ng /winPEASx86_ofs.exe https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/winPEASx86_ofs.exe 7266fb7432da5d8b225f8d27fe818010d15b6000725c103d756dd09a2f1f0db0
+
+# ── arm64 builds (selected when the CPU is arm64) ──
+dl https://github.com/SpecterOps/bloodhound-cli/releases/latest/download/bloodhound-cli-linux-arm64.tar.gz https://github.com/SpecterOps/bloodhound-cli/releases/download/v0.2.1/bloodhound-cli-linux-arm64.tar.gz fd7197939c40fd8dc4b239d2696b610b8aa2f2fc5480bb834ff52e204458a18e
+dl https://github.com/g0h4n/RustHound-CE/releases/latest/download/rusthound-ce-Linux-gnu-arm64.tar.gz https://github.com/g0h4n/RustHound-CE/releases/download/v2.5.53/rusthound-ce-Linux-gnu-arm64.tar.gz 57f86ce4e195b0de1d830997b88f73d2eeeb98d3e70f78e4a4b303a6afeb8b0a
+gh jpillora/chisel linux_arm64\.gz https://github.com/jpillora/chisel/releases/download/v1.12.0/chisel_1.12.0_linux_arm64.gz 2ec6152cd2c74fe0146d4d79e4e7aa174521368c56e433d55e023a92ea404ec3
+gh nicocha30/ligolo-ng proxy_[^"]*_linux_arm64\.tar\.gz https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_proxy_0.9.3_linux_arm64.tar.gz 01a5971507d78072b3b1a204bdd80218e547a75e3d5372d1f23bbd12e9e0f6c8

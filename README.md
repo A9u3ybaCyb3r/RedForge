@@ -6,9 +6,9 @@ Interactive, categorized red team workstation installer for Kali Linux and
 Parrot Security. Wraps `apt`/`pipx`/`git clone` installs behind one
 menu-driven or scriptable CLI, with an install-state check for every tool so
 nothing gets reinstalled by accident, a `--dry-run` mode to preview every
-command before it touches the system, and a modern [Rich](https://github.com/Textualize/rich)
-terminal interface (animated banner, live progress bars, spinners, tables)
-that falls back to plain text anywhere Rich or a terminal isn't available.
+command before it touches the system. It is a single pure-bash file —
+nothing extra to install to run it (the Python tools it installs bring their
+own python3, which Kali and Parrot ship by default).
 
 Beyond tool installs it can also run the first-run setup for a fresh VM (the
 pimpmykali "N" flow, adapted so it works on both Kali and Parrot), set up
@@ -32,9 +32,6 @@ what v3 added) for anyone extending it.
 - Kali Linux or Parrot Security (Debian-based — other Debian derivatives will
   work too, with a warning banner)
 - bash, sudo
-- Optional but recommended: `python3-rich` (`sudo apt install python3-rich`)
-  for the modern interface — without it you get the plain-text UI. `redforge
-  doctor` tells you whether it's installed
 - `apt-get` reachable (the script never runs `apt update` itself — run
   `sudo apt update && sudo apt upgrade` yourself first)
 
@@ -49,11 +46,14 @@ what v3 added) for anyone extending it.
 ./redforge install <category>       # install every tool in a category
 ./redforge install <cat> <tool>     # install one specific tool
 ./redforge install-all              # install everything, every category
+./redforge uninstall <tool>         # remove a tool (asks first; --yes skips, --dry-run previews)
 ./redforge impacket                 # show installed Impacket versions (stable + latest) and newest on PyPI
 ./redforge impacket repair          # reinstall the distro Impacket packages
 
 ./redforge newvm                    # first-run VM setup (pimpmykali "N" flow, Kali + Parrot)
 ./redforge fix-missing              # same fixes without the final prompts
+./redforge my-toolset                # install just your MY_TOOLSET pick (also offered inside newvm)
+./redforge my-toolset list           # show MY_TOOLSET's tools + install status, without installing
 ./redforge maintenance [sub]        # update | upgrade | autoremove | fixbroken | all
 ./redforge vm-tools                 # hypervisor guest tools for the detected VM
 ./redforge mirror                   # fastest Kali mirror speedtest + sources rewrite (on confirm)
@@ -71,9 +71,8 @@ what v3 added) for anyone extending it.
 | Flag | Effect |
 |---|---|
 | `--dry-run` | Print what would run without executing it |
+| `--yes`, `-y`, `--auto` | No questions — take the default answer. `newvm --yes` runs fully unattended: it installs your personal toolset and never enables root login |
 | `--no-color` | No colors (also honours `NO_COLOR`; automatic when output is piped) |
-| `--plain` | Skip the Rich interface and use simple text output |
-| `--no-anim` | Disable animations |
 
 `--dry-run` can appear before or after the command, e.g.
 `./redforge --dry-run install-all`, to preview every command before it
@@ -107,23 +106,67 @@ spike pin) are skipped on Parrot with a note. It sets up apt sources, GRUB
 management, nmap NSE fixes, a container engine, Chrome, Ghidra, VS Code,
 gowitness/httprobe/assetfinder/waybackrust, a set of dev/everyday packages,
 the pentest tools RedForge already has installers for (including both
-Impacket builds), then hypervisor guest tools and cleanup. Python 2/pip2 is
-intentionally skipped. Preview it first with `./redforge --dry-run newvm`.
+Impacket builds), then **your personal toolset** (below), then hypervisor
+guest tools and cleanup. Python 2/pip2 is intentionally skipped. Preview it
+first with `./redforge --dry-run newvm`.
+
+#### Personal toolset
+
+After the base `newvm` bundle, RedForge asks (default yes, skippable with
+`n`) whether to also install a second, separately-edited list: `MY_TOOLSET`
+near the top of the `redforge` script, just under `NEWVM_TOOLS`. It's the
+same mechanism — a space-separated list of tool keys, installed through the
+normal `install_tool`/`TOOL_CHECK` machinery, so already-installed entries
+are skipped and everything still shows up in `./redforge list`/`search`. Add
+or remove keys there to make `newvm` match your own kit on every fresh box;
+in non-interactive runs (`--dry-run`, piped output, cron) it installs without
+asking. `./redforge my-toolset list` shows exactly what's in it — name,
+category and live install status — without installing anything, so you can
+check what a `newvm`/`my-toolset` run would do first. It currently ships with:
+
+- `netcat64`, `ligolo_ng`, `rubeus`, `mimikatz`, `php_reverse_shell`,
+  `pkinit_tools`, `pywhisker`, `targeted_kerberoast`, `sliver`, `lazagne`,
+  `sysinternals`, `certify`, `updog`, `soapy`, `adwsdomaindump`, `bofhound`,
+  `inveigh`, `domain_password_spray`, `trevorspray`, `smb_killer`, `udpz`,
+  `rusthound`, `penelope`, `rlwrap`, `pre2k`, `bloodhound`, `bloodyad`,
+  `naabu`, `nuclei`, `feroxbuster`, `dirsearch`, `bloodbash`
+- `adidnsdump` — new catalog tool (pipx), AD-integrated DNS zone dumping over LDAP
+- `bloodhound_ctl` — new catalog tool: writes `bloodhound-stop` /
+  `bloodhound-restart` / `bloodhound-status` wrappers to `~/.local/bin`,
+  since the apt `bloodhound` package only ships `bloodhound` (start) and
+  `bloodhound-setup` with no way to stop, restart or check status
+- `httpx`, `katana` — new catalog tools (`webapp` category): ProjectDiscovery's
+  HTTP prober and web crawler. Kali/Parrot package httpx as `httpx-toolkit`
+  (the plain `httpx` apt name collides with the Python httpx library), so
+  the installer checks/installs under that name but the command is `httpx`.
 
 ### Bare metal (physical machines)
 
-RedForge detects whether it runs in a VM or on real hardware (Kali and Parrot,
-x86 and ARM). On bare metal, "New VM setup" becomes "New system setup" and the
+RedForge detects whether it runs in a VM or on real hardware (Kali and Parrot).
+**x86_64 is the primary target; arm64 is supported for the tools that publish arm64 builds.**
+On bare metal, "New VM setup" becomes "New system setup" and the
 guest-additions step is replaced by `./redforge hardware` (also `fix hardware`,
 menu `G`): CPU microcode (Intel/AMD), firmware for the Wi-Fi/GPU actually
 fitted, `smartmontools`, `fwupd`, `nvme-cli`, and *asked, default-no* extras:
-NVIDIA/AMD/Intel OpenCL for hashcat, TLP on laptops, monitor-mode Wi-Fi
+NVIDIA (driver + OpenCL ICD)/AMD/Intel OpenCL for hashcat (packages a distro doesn't carry are skipped), TLP on laptops, monitor-mode Wi-Fi
 drivers, Timeshift snapshots. `doctor` shows model, chassis, CPU, GPU, UEFI and
 Secure Boot (with a MOK warning for DKMS drivers).
 
-Two VM-oriented tweaks are **not** applied silently on real hardware:
-`mitigations=off` (grub) and disabling sleep/lid/screen lock now ask first and
-default to no. Identity changes warn that there is no VM snapshot to roll back.
+**Nothing that weakens or reconfigures the machine runs silently on real hardware.** On bare metal
+these ask first and default to *no* (and `--yes` keeps the *no*): `mitigations=off` (grub),
+disabling sleep/lid/screen lock, SMBv1 client support (`smb.conf`), the legacy-SSH-algorithms
+client config, and the optional NVIDIA driver / TLP / Wi-Fi-injection drivers. `/etc/fstab` is never
+edited on bare metal (and `binfmt_misc` is left alone when systemd already mounted it). Files that
+are edited get a one-time `*.redforge.bak` copy next to them. To opt in deliberately use
+`./redforge fix grub|smb|ssh` — running the fix yourself counts as consent. Identity changes warn
+that there is no VM snapshot to roll back; `newvm` prints what it will and won't touch, and
+`./redforge hardware` offers Timeshift.
+
+**CPU architecture.** Prebuilt binaries are picked per architecture (`doctor` shows it). On
+**arm64**, bloodhound-cli, RustHound-CE, Chisel, Ligolo-ng and the AWS CLI use their arm64 builds
+(each pinned and checksum-verified); GoPhish, Nessus and RustScan's upstream `.deb` have no ARM
+build and are skipped with a hint (RustScan installs from apt when the distro carries it).
+`REDFORGE_ARCH=arm64` forces the arm64 selection logic for testing on an x86 box.
 `REDFORGE_VIRT=none` forces bare-metal mode for testing.
 
 ### System fixes (`fix`, menu `M`)
@@ -166,25 +209,26 @@ command names don't collide. `./redforge impacket` shows both versions.
 
 ## Categories & tools
 
-171 tools across 15 categories. `./redforge list` is the live source of
+145 tools across 14 categories. `./redforge list` is the live source of
 truth, with install status and versions; `./redforge search <term>` finds a
-tool by name or description.
+tool by name or description. Tools that Kali and Parrot already ship by
+default (Nmap, Metasploit, Burp, Hashcat, John, Nikto, …) are not in the
+catalog unless `newvm` installs them; stale or niche tools were pruned.
 
 | Category | Key | Tools |
 |---|---|---|
-| OSINT | `osint` | 17 |
-| Web App Pentesting | `webapp` | 21 |
+| OSINT | `osint` | 13 |
+| Web App Pentesting | `webapp` | 14 |
 | Phishing | `phishing` | 1 |
-| Active Directory Tools | `ad` | 75 |
+| Active Directory Tools | `ad` | 73 |
 | Privilege Escalation | `privesc` | 8 |
-| Password Cracking | `cracking` | 2 |
-| Command & Control / Shells | `c2` | 15 |
-| Pivoting & Tunneling | `pivot` | 2 |
-| Reconnaissance & Scanning | `recon` | 13 |
+| Command & Control / Shells | `c2` | 11 |
+| Pivoting & Tunneling | `pivot` | 4 |
+| Reconnaissance & Scanning | `recon` | 8 |
 | Web & File Transfer | `web` | 1 |
-| Windows Post-Exploitation Binaries | `winpostex` | 4 |
+| Windows Post-Exploitation Binaries | `winpostex` | 3 |
 | Cloud (AWS) | `cloud` | 2 |
-| OPSEC | `opsec` | 4 |
+| OPSEC | `opsec` | 1 |
 | System & Quality of Life | `system` | 3 |
 | System Optimization (VM/Bare-Metal) | `optimize` | 3 |
 
@@ -281,3 +325,64 @@ exactly what decides whether that tool's installer actually runs.
 - The script never runs destructive operations without an explicit
   confirmation prompt (category/tool installs before `install-all`, changing
   the default shell, overwriting legacy `.zshrc` blocks, etc.).
+
+## Unattended runs, logs and sudo
+
+- **Unattended:** `./redforge newvm --yes` (alias `--auto`) asks nothing. It
+  needs passwordless sudo or an already-cached sudo password, and it never
+  enables root login (that always needs you present). Prompts elsewhere take
+  their default answer, so optional extras that default to "no" are skipped.
+- **Non-interactive apt:** every `sudo apt-get`/`apt`/`dpkg` call runs with
+  `DEBIAN_FRONTEND=noninteractive`, keeps your existing config files, and
+  waits up to 5 minutes for the dpkg lock — a fresh VM often has
+  `unattended-upgrades` or PackageKit running at first boot.
+- **Run log:** the first real step creates `~/redforge-logs/redforge-<time>.log`
+  with every step's result and captured output plus all info/warning lines.
+  The path is printed when the run ends.
+- **End-of-run report:** `newvm`, `fix-missing` and `my-toolset` finish with a
+  summary (installed / skipped / failed), a list of any failed steps, and the
+  log path. They exit non-zero if anything failed. Re-running is safe: finished
+  items are skipped, so it only retries what failed.
+- **`sudo ./redforge`:** if started with sudo, it re-launches itself as the
+  invoking user so tools, `~/Desktop/Tools` and shell config land in your home,
+  not `/root`. Running as a real root login, or `identity`, is unchanged.
+
+## Pinned & verified downloads
+
+Fragile downloads — GitHub release binaries, raw scripts, `git clone`s, `pipx git+` installs, `go install`s and apt signing keys — are pinned in **`redforge.pins`** (plain data next to the script, never executed; override with `REDFORGE_PINS`). Every pinned file is fetched from an immutable URL (release tag or commit) and its **sha256 must match**, otherwise nothing is installed and the run exits non-zero. Git repos are checked out at the pinned commit, Go packages are installed at the pinned version (Go also verifies module hashes against sum.golang.org), and apt keys must match a pinned fingerprint.
+
+| Command / flag | What it does |
+|---|---|
+| `./redforge pins list` | Show every pin |
+| `./redforge pins check` | Verify every pin still resolves (URLs alive, commits/versions exist, key fingerprints unchanged) |
+| `./redforge pins update [--missing] [filter]` | Re-resolve pins to what upstream serves **now** — review the diff before trusting it (a `.bak` is kept) |
+| `--latest` | Ignore pins for this run; downloads are checked against GitHub's own release digest when it publishes one |
+| `--strict` | Refuse any download that has no pin/checksum to check it against |
+| `--allow-unverified` | Allow running an unpinned vendor install script (it is never piped to a shell — you see its sha256 and approve it first) |
+
+Honest limits: hashes are **trust-on-first-use** as of the day they were pinned (GitHub-recorded digests were used where the release had them, e.g. PEASS-ng; older releases were hashed on download). A pin proves "same bytes as when pinned", not "safe". Items that change constantly on purpose (Sysinternals, AWS CLI, Chrome, Kali keyring) are listed as `rolling`. Anything installed without a pin is listed at the end of the run and in the log. Sliver now installs from apt when available instead of `curl | sudo bash`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push/PR and weekly (upstream links rot while nobody pushes):
+
+| Job | Checks |
+|---|---|
+| **lint** | `bash -n`; `shellcheck --severity=warning` (config in `.shellcheckrc`); `ci/pins-lint.sh`; dry-run smoke tests (`version`, `help`, `list`, `pins list`, `--dry-run newvm/install-all/fix-missing/my-toolset`) |
+| **urls** | `./redforge pins check` (every URL answers, commits/versions exist, apt key fingerprints unchanged) and `ci/pins-verify.sh` (re-downloads every pinned file and compares its sha256) |
+
+`ci/pins-lint.sh` is offline and also runs locally: it validates the format of `redforge.pins` and fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`. The `urls` job can fail because upstream moved or changed a file rather than because of your commit — that is the point; review it, then `./redforge pins update <filter>`.
+
+## Uninstalling
+
+`./redforge uninstall <tool>` (or `U` in the menu, or `u<number>` inside a category) reverses an install using
+the tool's own install check, shows what it will remove, and asks first:
+
+- **apt** packages are removed (never purged). A simulation runs first; if it
+  would also remove unrelated packages or a `kali-*`/`parrot-*` metapackage,
+  that step is skipped.
+- **pipx** apps are uninstalled.
+- **git clones / downloaded binaries** are deleted only inside `~/Desktop/Tools`,
+  `~/.local`, `~/go/bin`, `~/.cargo/bin` or `/usr/local/bin`; symlinks that
+  pointed into a removed folder are cleaned up too.
+- Anything else (e.g. VM guest tools) is reported, not touched.
