@@ -7,10 +7,12 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 
 > **Note:** sections 1–10 quote the original v1 source (when it was called
 > `pentestkit`), with command examples updated to `./redforge`. The structure,
-> function names and flow still apply, but the file has grown (v3 is ~5,800
+> function names and flow still apply, but the file has grown (v3 is ~5,600
 > lines) and the tool catalog was later trimmed. **Section 11** covers what v3
 > added, **section 12** is the current catalog (generated from the script),
-> **section 13** is uninstall and **section 14** covers unattended runs, logging and sudo handling.
+> **section 13** is uninstall, **section 14** covers unattended runs, logging and sudo handling,
+> **section 15** the pinned and checksum-verified downloads, **section 16** the CI, and
+> **section 17** bare metal and CPU architecture.
 
 ## Table of contents
 
@@ -28,6 +30,9 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 12. [The current catalog](#12-the-current-catalog-145-tools-14-categories)
 13. [Uninstall](#13-uninstall)
 14. [Unattended runs, logging and sudo handling](#14-unattended-runs-logging-and-sudo-handling)
+15. [Pinned and verified downloads](#15-pinned-and-verified-downloads)
+16. [CI](#16-ci)
+17. [Bare metal and CPU architecture](#17-bare-metal-and-cpu-architecture)
 
 ---
 
@@ -44,12 +49,8 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 #        ./redforge install-all
 #        ./redforge shell
 #
-# Companion to `pimpmypentest` (hostname/user identity setup) — that
-# stays a separate script on purpose, since identity setup is a
-# one-time flow. The `shell` command here is a self-contained copy of
-# pimpmypentest's Exegol-style zsh setup: it writes the exact same
-# managed ~/.zshrc blocks, so running it from either script is
-# interchangeable and safe to re-run.
+# The `shell` command writes managed ~/.zshrc blocks (marked
+# `# redforge-<name>-start` … `-end`), so it is safe to re-run.
 # ─────────────────────────────────────────────────────────────────
 
 set -uo pipefail
@@ -1368,7 +1369,7 @@ install_silence_pcbeep() {
 **Callouts:**
 
 - These three aren't tool *installs* in the usual sense — they're system
-  tweaks, ported from a sibling script (`pimpmykali`) and scoped down to
+  tweaks, scoped down to
   just the VM/bare-metal-relevant subset.
 - `install_vm_guest_tools` reuses `$VIRT_TYPE` (set once, at script
   startup, by `detect_virt` in section 2) rather than re-running
@@ -1599,7 +1600,7 @@ preflight_shell() {
 
 is_shell_configured() {
   local file="$1"
-  [ -f "$file" ] && grep -qF "# pimpmypentest-exegol-prompt-start" "$file"
+  [ -f "$file" ] && grep -qF "# redforge-exegol-prompt-start" "$file"
 }
 
 shell_preview() {
@@ -1626,8 +1627,8 @@ shell_preview() {
 
 replace_block() {
   local file="$1" name="$2"
-  local start="# pimpmypentest-${name}-start"
-  local end="# pimpmypentest-${name}-end"
+  local start="# redforge-${name}-start"
+  local end="# redforge-${name}-end"
 
   if grep -qF "$start" "$file"; then
     step "Refreshing existing '${name}' block in $(basename "$file")..."
@@ -1635,23 +1636,6 @@ replace_block() {
   fi
 
   cat >> "$file"
-}
-
-migrate_legacy_block() {
-  local file="$1" name="$2" end_pattern="$3"
-  local legacy_marker="# pimpmypentest-${name}"
-  local new_marker="# pimpmypentest-${name}-start"
-
-  if grep -qxF "$legacy_marker" "$file" && ! grep -qF "$new_marker" "$file"; then
-    warn "Found an old-style '${name}' block from a previous shell-setup run (pre-dates auto-refresh support)."
-    read -rp "$(echo -e "${CYAN}?${NC} Remove the old '${name}' block so the current version can be installed cleanly? [Y/n]: ")" confirm
-    if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
-      sed -i "/^${legacy_marker}\$/,/${end_pattern}/d" "$file"
-      info "Removed old '${name}' block."
-    else
-      warn "Keeping the old '${name}' block. A new one will be appended alongside it — you'll likely end up with two overlapping blocks. Clean up the old one manually when convenient."
-    fi
-  fi
 }
 ```
 
@@ -1669,14 +1653,9 @@ migrate_legacy_block() {
 - `replace_block file name` is the idempotency mechanism: it's called with
   a heredoc piped into it (`replace_block "$zshrc" "history-tuning" << 'EOF' ... EOF`),
   and before appending that heredoc's content, it deletes any *existing*
-  `# pimpmypentest-<name>-start` … `-end` range with `sed -i`. That's what
+  `# redforge-<name>-start` … `-end` range with `sed -i`. That's what
   makes running `./redforge shell` a second time safe — it replaces its
   own blocks in place instead of duplicating them.
-- `migrate_legacy_block` is one-time cleanup logic for a pre-marker-pair
-  era of this script (a single bare comment line, no start/end pair). It
-  asks before touching anything; declining leaves the old block in place
-  (a new one gets appended anyway, so you may end up with two overlapping
-  blocks to clean up by hand — the warning says as much).
 
 ```bash
 cmd_shell() {
@@ -1715,8 +1694,6 @@ cmd_shell() {
 
   run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
 
-  migrate_legacy_block "$zshrc" "history-tuning" "^ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE=.fg=8.\$"
-  migrate_legacy_block "$zshrc" "exegol-prompt" "%f .\$"
 
   local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
   local highlight_path="/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
@@ -1733,7 +1710,7 @@ cmd_shell() {
 
   replace_block "$zshrc" "history-tuning" << 'HISTORY_EOF'
 
-# pimpmypentest-history-tuning-start
+# redforge-history-tuning-start
 HISTFILE="$HOME/.zsh_history"
 HISTSIZE=50000
 SAVEHIST=50000
@@ -1747,7 +1724,7 @@ setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (qui
 
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
-# pimpmypentest-history-tuning-end
+# redforge-history-tuning-end
 HISTORY_EOF
   info "Tuned zsh history (50k entries, shared across sessions, deduped)"
   info "Set autosuggestion strategy to history-first, completion-fallback"
@@ -1773,7 +1750,7 @@ HISTORY_EOF
 
   replace_block "$zshrc" "exegol-prompt" << 'PROMPT_EOF'
 
-# pimpmypentest-exegol-prompt-start
+# redforge-exegol-prompt-start
 # Debian/Parrot's default ~/.zshrc calls `promptinit; prompt adam1`,
 # which installs a precmd hook that rewrites PROMPT before every
 # render — silently overwriting the static PROMPT set below. `prompt
@@ -1784,7 +1761,7 @@ prompt off 2>/dev/null
 autoload -Uz colors && colors
 setopt PROMPT_SUBST
 
-pmp_venv_segment() {
+rf_venv_segment() {
   if [[ -n "${VIRTUAL_ENV:-}" ]]; then
     echo "─%F{yellow}%B$(basename "$VIRTUAL_ENV")%b%F{red}─"
   else
@@ -1792,9 +1769,9 @@ pmp_venv_segment() {
   fi
 }
 
-PROMPT='%F{red}┌$(pmp_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
+PROMPT='%F{red}┌$(rf_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
 %F{red}└─%F{red}%B$%b%f '
-# pimpmypentest-exegol-prompt-end
+# redforge-exegol-prompt-end
 PROMPT_EOF
   info "Set an Exegol-inspired two-line prompt (skull separator, path on line 1, prompt on line 2)"
   info "Wired in a live venv indicator in the top-line separator — shows as ┌─.venv─(...) when active, ┌──(...) when not"
@@ -1819,7 +1796,6 @@ PROMPT_EOF
   info "Type a command you've run before to see it ghosted in gray; -> or End to accept."
   info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
   info "Re-run './redforge shell' any time — managed blocks always refresh cleanly."
-  info "Interchangeable with 'pimpmypentest shell' — both manage the exact same ~/.zshrc blocks."
   info "If anything breaks, './redforge shell restore' rolls ~/.zshrc back to a pre-change backup."
 }
 ```
@@ -1839,9 +1815,7 @@ PROMPT_EOF
    `${zshrc}.bak.$(date +%s%N)` (nanosecond-precision timestamp, so two
    runs seconds apart never collide) — this is what `shell restore`
    (below) reads back from.
-6. `migrate_legacy_block` runs for both managed blocks, handling any
-   pre-marker-pair leftovers before the fresh versions get written.
-7. The plugin `source` lines are added directly with `echo >>` (guarded by
+6. The plugin `source` lines are added directly with `echo >>` (guarded by
    `grep -q` so they're never duplicated) rather than through
    `replace_block`, since they're single lines, not a whole block.
 8. `replace_block` writes the **history-tuning** block: 50k-entry shared
@@ -2009,8 +1983,7 @@ even a restore has its own undo path.
 ## 10. Menu / dispatch
 
 ```bash
-# Current output of `./redforge --help` (v3.1 — uninstall, pruned catalog):
-
+# Current output of `./redforge --help`:
 USAGE   ./redforge [command] [options]
 
 GET STARTED
@@ -2025,6 +1998,7 @@ INSTALL
   install <category>          Install every tool in a category
   install <category> <tool>   Install a single tool
   install-all                 Install everything
+  pins [list|check|update]    Show / verify / refresh the pinned download checksums (redforge.pins)
   uninstall <tool>            Remove an installed tool (apt/pipx/git clone/binaries) — asks first; --yes skips the prompt
 
 SHELL
@@ -2049,6 +2023,9 @@ OPTIONS
   --dry-run                   Show what would run; change nothing
   --yes, -y, --auto           No questions: take the default (newvm runs fully unattended — installs your
                               toolset, never enables root login). Needs passwordless sudo, or a cached password.
+  --latest                    Ignore pins; fetch upstream latest (checked against GitHub's release digest when it has one)
+  --strict                    Refuse any download that has no pin/checksum to verify it
+  --allow-unverified          Allow running an unpinned vendor install script (still shows you its sha256)
   --no-color                  No colors (also honours NO_COLOR; automatic when piped)
   -V, --version               Print the version
   -h, --help                  This help
@@ -2302,7 +2279,7 @@ ones to search for.
   `SCAN_DIRTY=1` to force one full rescan.
 
 ### New VM setup (`sys_fix_missing`, `sys_new_vm_setup`)
-- Port of pimpmykali's `fix_all`, distro-aware via `is_kali`/`kali_only`/`skipn`.
+- The fix-all bundle, distro-aware via `is_kali`/`kali_only`/`skipn`.
   Helpers: `sys_kali_signingkey` (verifies the keyring by key fingerprint, not
   a pinned sha1), `sys_fix_grub` (appends to any existing cmdline; checks
   `/usr/sbin/update-grub` directly since `/usr/sbin` isn't in a normal PATH),
@@ -2322,9 +2299,8 @@ ones to search for.
   and `cmd_impacket`. Names don't collide (`impacket-*` vs `*.py`).
 
 ### Identity (`id_stage1_init`, `id_stage2_rename`, `id_stage3_cleanup`)
-- Replaces pimpmypentest's `init` / `rename-user` / `cleanup`. Choices are
-  kept in `/etc/redforge.conf` (falling back to a plan left in
-  `/etc/pimpmypentest.conf`). The config is parsed as `KEY="value"` lines
+- Three stages: `init`, `rename-user`, `cleanup`. Choices are
+  kept in `/etc/redforge.conf`. The config is parsed as `KEY="value"` lines
   and validated, never sourced. `id_next_stage` picks the stage for the current
   user; rename refuses non-regular accounts (UID < 1000) and warns about
   auto-login and sudoers entries that still name the old user.
@@ -2334,7 +2310,7 @@ ones to search for.
 - The non-catalogue items from the old tools menu: `sys_fix_timezone`,
   `sys_fix_keyboard`, `sys_fix_brokenxfce`, `sys_install_peas_opt`
   (GitHub releases API → `/opt/linpeas`, `/opt/winpeas`), `sys_fix_upgrade`
-  ("pimpmyupgrade") and `sys_check_vm` — the full hypervisor step, including
+  and `sys_check_vm` — the full hypervisor step, including
   `_vbox_iso_install` (host-matched VirtualBox Guest Additions) and the
   `vboxsf` group. `sys_check_vm` replaces `install_vm_guest_tools` in the
   new-VM flow and in `vm-tools`. Dispatcher: `cmd_fix`, list in `cmd_fix_list`.
@@ -2371,10 +2347,9 @@ ones to search for.
   `virt_label` reads "Bare Metal (laptop)" etc.
 
 ### Zsh block markers
-- Managed `~/.zshrc` blocks are now wrapped in `# redforge-<name>-start/end`.
-  `replace_block` also deletes any `# pimpmypentest-<name>-start/end` block
-  first, so upgrading migrates instead of duplicating; `is_shell_configured`
-  and `migrate_legacy_block` recognise both generations.
+- Managed `~/.zshrc` blocks are wrapped in `# redforge-<name>-start/end`.
+  `replace_block` deletes any existing copy of the block first, so re-running
+  refreshes it instead of duplicating; `is_shell_configured` checks the marker.
 
 ### Flags and dispatch
 - Pre-scanned early (colors are set up before the main loop): `--no-color`,
@@ -2764,3 +2739,10 @@ that there is no VM snapshot to roll back; `newvm` prints what it will and won't
 (each pinned and checksum-verified); GoPhish, Nessus and RustScan's upstream `.deb` have no ARM
 build and are skipped with a hint (RustScan installs from apt when the distro carries it).
 `REDFORGE_ARCH=arm64` forces the arm64 selection logic for testing on an x86 box.
+
+**NVIDIA GPUs.** The optional NVIDIA step installs `nvidia-driver`, `nvidia-opencl-icd` and
+`nvidia-smi` (enough for hashcat; Kali's repo has no CUDA toolkit package). It is the riskiest step on real
+hardware: the driver is built against the running kernel and replaces the GL stack, and with Secure Boot on
+the module must be signed (MOK enrollment). Parrot is not documented as Secure-Boot-signed, and its repo
+pins an older driver, so forum reports of black screens/login loops after installing it are common —
+take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* unless you need GPU cracking.

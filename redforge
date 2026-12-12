@@ -11,8 +11,7 @@
 #
 # One tool for the whole post-install workflow: tool installs, new-VM
 # setup, container engines, hostname/user identity (`identity`), and
-# the Exegol-style zsh setup (`shell`). It replaces the older separate
-# pimpmypentest script — everything that script did lives here now.
+# the Exegol-style zsh setup (`shell`).
 # ─────────────────────────────────────────────────────────────────
 
 set -uo pipefail
@@ -1755,7 +1754,7 @@ install_gophish() {
 }
 
 # ── System Optimization (VM/Bare-Metal) ─────────────────────────
-# Ported from pimpmykali's hypervisor detection (virt_what/check_vm)
+# Hypervisor handling — detects the hypervisor and reinstalls the matching guest packages
 # and power-management disabling (disable_power_gnome/xfce), scoped
 # down to the VM/bare-metal-focused subset rather than its full
 # tool-patch grab-bag.
@@ -2789,8 +2788,7 @@ install_nessus() {
 # "# redforge-<name>-start" / "# redforge-<name>-end" markers so re-running
 # refreshes the same block instead of appending a second, conflicting copy
 # (duplicate history settings, two competing PROMPT= assignments where only
-# the last one wins). Blocks written by the older script, which used
-# "pimpmypentest-<name>" markers, are recognised and migrated automatically.
+# the last one wins).
 # ═════════════════════════════════════════════════════════════════
 
 preflight_shell() {
@@ -2807,7 +2805,7 @@ preflight_shell() {
 # the whole setup has completed successfully.
 is_shell_configured() {
   local file="$1"
-  [ -f "$file" ] && { grep -qF "# redforge-exegol-prompt-start" "$file" || grep -qF "# pimpmypentest-exegol-prompt-start" "$file"; }
+  [ -f "$file" ] && grep -qF "# redforge-exegol-prompt-start" "$file"
 }
 
 # Shown before installing on a shell that doesn't have this configured
@@ -2844,44 +2842,14 @@ replace_block() {
   local file="$1" name="$2"
   local start="# redforge-${name}-start"
   local end="# redforge-${name}-end"
-  # Blocks written by older versions used a different marker name — drop
-  # them here so upgrading never leaves two overlapping copies.
-  local ostart="# pimpmypentest-${name}-start" oend="# pimpmypentest-${name}-end"
 
   if grep -qF "$start" "$file"; then
     step "Refreshing existing '${name}' block in $(basename "$file")..."
     sed -i "\|${start}|,\|${end}|d" "$file"
   fi
-  if grep -qF "$ostart" "$file"; then
-    step "Migrating '${name}' block to the current marker format in $(basename "$file")..."
-    sed -i "\|${ostart}|,\|${oend}|d" "$file"
-  fi
 
   # stdin -> file (caller pipes a heredoc in)
   cat >> "$file"
-}
-
-# Handles blocks written by versions of this setup from BEFORE the
-# -start/-end marker pair existed (a single bare marker comment with
-# no matching end marker). Asks before touching anything; declining
-# leaves the old block in place (a fresh one still gets appended
-# afterward by replace_block(), so nothing breaks silently, but the
-# user may now have two overlapping blocks to clean up by hand later).
-migrate_legacy_block() {
-  local file="$1" name="$2" end_pattern="$3"
-  local legacy_marker="# pimpmypentest-${name}"
-  local new_marker="# redforge-${name}-start" old_marker="# pimpmypentest-${name}-start"
-
-  if grep -qxF "$legacy_marker" "$file" && ! grep -qF "$new_marker" "$file" && ! grep -qF "$old_marker" "$file"; then
-    warn "Found an old-style '${name}' block from a previous shell-setup run (pre-dates auto-refresh support)."
-    read -rp "$(echo -e "${CYAN}?${NC} Remove the old '${name}' block so the current version can be installed cleanly? [Y/n]: ")" confirm
-    if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
-      sed -i "/^${legacy_marker}\$/,/${end_pattern}/d" "$file"
-      info "Removed old '${name}' block."
-    else
-      warn "Keeping the old '${name}' block. A new one will be appended alongside it — you'll likely end up with two overlapping blocks. Clean up the old one manually when convenient."
-    fi
-  fi
 }
 
 cmd_shell() {
@@ -2921,8 +2889,6 @@ cmd_shell() {
   run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
 
   # Legacy migration — must run BEFORE replace_block() calls below.
-  migrate_legacy_block "$zshrc" "history-tuning" "^ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE=.fg=8.\$"
-  migrate_legacy_block "$zshrc" "exegol-prompt" "%f .\$"
 
   # Plugin sourcing — apt packages install to /usr/share
   local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
@@ -3001,13 +2967,13 @@ setopt PROMPT_SUBST
 
 # A Python venv's `activate` script prepends its own "(venv) " to the
 # prompt (in zsh, PS1 and PROMPT are the same variable) unless this is
-# set. pmp_venv_segment below already shows the active venv live in the
+# set. rf_venv_segment below already shows the active venv live in the
 # top-line separator, so without this the venv name shows up TWICE —
 # once as the activate-script prefix, once in our separator. Set it
 # here (before any venv is ever activated) so only our segment renders.
 export VIRTUAL_ENV_DISABLE_PROMPT=1
 
-pmp_venv_segment() {
+rf_venv_segment() {
   if [[ -n "${VIRTUAL_ENV:-}" ]]; then
     echo "─%F{yellow}%B$(basename "$VIRTUAL_ENV")%b%F{red}─"
   else
@@ -3015,7 +2981,7 @@ pmp_venv_segment() {
   fi
 }
 
-PROMPT='%F{red}┌$(pmp_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
+PROMPT='%F{red}┌$(rf_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
 %F{red}└─%F{red}%B$%b%f '
 # redforge-exegol-prompt-end
 PROMPT_EOF
@@ -3278,7 +3244,7 @@ install_everything() {
 }
 
 # ═════════════════════════════════════════════════════════════════
-# DASHBOARD + SYSTEM / VM SETUP  (ported & adapted from pimpmykali)
+# DASHBOARD + SYSTEM / VM SETUP
 #
 # A boxed status dashboard plus a "System & VM Setup" layer: apt
 # maintenance, a full-parity "fix missing" bundle, VM guest tools, a
@@ -3551,7 +3517,7 @@ sys_apt_ensure() {
   done
 }
 
-# ── individual Kali fixes (full parity with pimpmykali) ───────
+# ── individual Kali/Parrot fixes ──
 sys_fix_rockyou() {
   [ -f /usr/share/wordlists/rockyou.txt.gz ] || { skip "rockyou (already decompressed or absent)"; return 0; }
   dry_or_run "Decompressing rockyou.txt" sudo gzip -df /usr/share/wordlists/rockyou.txt.gz
@@ -3579,7 +3545,7 @@ sys_fix_sources() {
     echo -e "${DIM}[dry-run]${NC} would enable deb-src + ensure non-free-firmware in $f (${KALI_SRC_FMT}, with a backup)"
     return 0
   fi
-  sudo cp -n "$f" "${f}.pmk.bak"
+  sudo cp -n "$f" "${f}.redforge.bak"
   if [ "$KALI_SRC_FMT" = "deb822" ]; then
     grep -qiE '^Types:.*deb-src' "$f" || sudo sed -i -E 's/^(Types:[[:space:]].*\bdeb)([[:space:]]*)$/\1 deb-src/I' "$f"
     grep -qiE '^Components:.*non-free-firmware' "$f" || sudo sed -i -E 's/^(Components:.*)$/\1 non-free-firmware/I' "$f"
@@ -3587,7 +3553,7 @@ sys_fix_sources() {
     sudo sed -i -E 's/^#\s*(deb-src https?:\/\/[^ ]+ kali-rolling.*)/\1/' "$f"
     sudo sed -i -E '/kali-rolling/ { /non-free-firmware/! s/non-free([[:space:]]|$)/non-free non-free-firmware\1/ }' "$f"
   fi
-  info "Repo fixed in $f (deb-src + non-free-firmware). Backup: ${f}.pmk.bak"
+  info "Repo fixed in $f (deb-src + non-free-firmware). Backup: ${f}.redforge.bak"
 }
 
 # _etc_backup <file> — keep ONE pristine copy next to the file the first time redforge edits it
@@ -3652,7 +3618,7 @@ _fetch_tmp() {
   if rf_dl "$1" "$t" && [ -s "$t" ]; then echo "$t"; else rm -f "$t"; return 1; fi
 }
 
-# Kali archive signing key — pimpmykali's new_kali_signingkey. Instead
+# Kali archive signing key. Instead
 # of a pinned sha1 (goes stale on every key rotation) the downloaded
 # keyring is verified by the signing-key FINGERPRINT before install.
 sys_kali_signingkey() {
@@ -3910,7 +3876,7 @@ sys_install_vscode() {
   dry_or_run "Installing Microsoft VS Code (adds Microsoft apt repo)" _vscode_install
 }
 
-# spike 2.9: current Kali builds are broken, so pimpmykali pins the old
+# spike 2.9: current Kali builds are broken, so we pin the old
 # deb and holds it. Kali only (the deb is hosted on old.kali.org).
 _spike_install() {
   local arch t; arch="$(dpkg --print-architecture)"
@@ -3935,7 +3901,7 @@ sys_apt_or_go() {
   else warn "$bin: not in apt and Go isn't installed."; fi
 }
 
-# Tools pimpmykali's fix_missing installs that pentestkit already has
+# Tools that fix-missing installs and the catalog already has
 # installers for — reuse them (skips cleanly when already installed).
 NEWVM_TOOLS="impacket_stable impacket netexec peass_ng chisel proxychains_ng mitm6 amass sqlmap hydra wfuzz ffuf gobuster enum4linux_ng theharvester plumhound remmina xfreerdp3 masscan naabu"
 sys_newvm_tools() {
@@ -3993,7 +3959,7 @@ sys_my_toolset_list() {
   echo -e "\n${DIM}${n} tool(s) in your personal toolset (edit MY_TOOLSET in the script to change). Install with: ./${APP_CMD} my-toolset${NC}"
 }
 
-# ── the "fix missing" full-parity bundle (pimpmykali fix_all) ──
+# ── the "fix missing" bundle ──
 sys_fix_missing() {
   ensure_sudo
   step "Fix missing — full system setup on $(distro_label) (this can take a while)"
@@ -4016,7 +3982,7 @@ sys_fix_missing() {
   step "Everyday tools"
   sys_apt_ensure gedit htop locate flameshot sshuttle neo4j set gcc-mingw-w64-x86-64-win32 \
                  python3-pyftpdlib python3-future enum4linux
-  info "Skipping Python 2 / pip2 modules from pimpmykali — Python 2 is end-of-life and no longer packaged."
+  info "Skipping Python 2 / pip2 modules — Python 2 is end-of-life and no longer packaged."
   sys_fix_rockyou
   sys_go_pipx_path
   install_silence_pcbeep
@@ -4066,10 +4032,10 @@ sys_enable_root_login() {
   info "Root login enabled."
 }
 
-# ── New VM Setup (the pimpmykali "N" flow, adapted) ───────────
+# ── New VM / system setup ───────────
 sys_new_vm_setup() {
   if [ "$DRY_RUN" != true ] && [ -t 0 ] && [ "$ASSUME_YES" != true ]; then
-    echo -e "\n${CYAN}New VM Setup${NC} (the pimpmykali 'N' flow, adapted for $(distro_label)) runs:"
+    echo -e "\n${CYAN}New VM Setup${NC} (first-run setup for $(distro_label)) runs:"
     echo -e "  ${DIM}signing key (Kali) → apt update → sources/grub/smb/binfmt/ssh fixes → dev packages${NC}"
     echo -e "  ${DIM}→ rockyou, go/pipx, nmap NSE fixes → docker/podman compose → chrome, ghidra, vscode,${NC}"
     echo -e "  ${DIM}  gowitness, netexec, remmina/xfreerdp3, masscan/naabu & other tools → your personal toolset → VM guest tools / bare-metal hardware setup → autoremove → fix-broken${NC}"
@@ -4103,7 +4069,7 @@ sys_new_vm_setup() {
   return $_rr
 }
 
-# ── fastest-mirror speedtest (ported from pimpmykali-mirrors) ──
+# ── fastest-mirror speedtest (ping, then download speed) ──
 sys_mirror_speedtest() {
   ensure_sudo
   check_tool curl curl
@@ -4149,7 +4115,7 @@ sys_mirror_speedtest() {
   f="$KALI_SRC_FILE"
   read -rp "$(echo -e "${CYAN}?${NC} Rewrite $f to use it? [y/N]: ")" c
   [[ "$c" =~ ^[Yy]$ ]] || { warn "Left $f unchanged."; return 0; }
-  sudo cp "$f" "${f}.pmk.$(date +%F-%H%M%S).bak"
+  sudo cp "$f" "${f}.redforge.$(date +%F-%H%M%S).bak"
   if [ "$KALI_SRC_FMT" = "deb822" ]; then
     sudo sed -i -E "s#^(URIs:[[:space:]]*)https?://[^ ]+/kali/?#\1${winner}/kali/#I" "$f"
   else
@@ -4172,7 +4138,7 @@ sys_maintenance_menu() {
     echo -e "  ${GREEN}4)${NC} apt --fix-broken install"
     echo -e "  ${GREEN}5)${NC} all of the above ${DIM}(update → upgrade → autoremove → fix-broken)${NC}"
     echo -e "\n  ${CYAN}Fixes${NC}"
-    echo -e "  ${GREEN}6)${NC} Pimpmyupgrade ${DIM}(sources + kernel headers + upgrade + guest additions)${NC}"
+    echo -e "  ${GREEN}6)${NC} Upgrade ${DIM}(sources + kernel headers + upgrade + guest additions)${NC}"
     echo -e "  ${GREEN}7)${NC} Reconfigure timezone     ${GREEN}8)${NC} Reconfigure keyboard"
     echo -e "  ${GREEN}9)${NC} Lin/WinPEAS → /opt       ${GREEN}0)${NC} Broken-XFCE fix"
     echo -e "  ${GREEN}S)${NC} Kali signing key         ${GREEN}V)${NC} Install VS Code"
@@ -4211,35 +4177,32 @@ cat_index() {
 #   init     (as the default user)  set hostname + create a temp admin
 #   rename   (as the temp admin)    rename kali/parrot -> your username
 #   cleanup  (as your new user)     delete the temp admin, set password
-# Choices are kept in /etc/redforge.conf between stages (a plan written
-# to /etc/pimpmypentest.conf by the older script is still picked up).
+# Choices are kept in /etc/redforge.conf between stages.
 # ═════════════════════════════════════════════════════════════════
-PMP_CONF="/etc/redforge.conf"
-PMP_CONF_OLD="/etc/pimpmypentest.conf"   # read-only fallback for setups started with the retired script
-PMP_HOSTNAME=""; PMP_NEW_USER=""; PMP_TEMP_ADMIN=""
+ID_CONF="/etc/redforge.conf"
+ID_HOSTNAME=""; ID_NEW_USER=""; ID_TEMP_ADMIN=""
 ID_ANS=""
 
 # Parse the config as plain KEY="value" lines (never source it), and only
 # accept values that pass the same validation the prompts use.
 id_load_conf() {
-  PMP_HOSTNAME=""; PMP_NEW_USER=""; PMP_TEMP_ADMIN=""
-  local conf="$PMP_CONF"
-  [ -r "$conf" ] || conf="$PMP_CONF_OLD"
+  ID_HOSTNAME=""; ID_NEW_USER=""; ID_TEMP_ADMIN=""
+  local conf="$ID_CONF"
   [ -r "$conf" ] || return 0
   local k v
   while IFS='=' read -r k v; do
     v="${v%\"}"; v="${v#\"}"
     case "$k" in
-      PMP_HOSTNAME|RF_HOSTNAME)   id_valid_host "$v" && PMP_HOSTNAME="$v" ;;
-      PMP_NEW_USER|RF_NEW_USER)   id_valid_user "$v" && PMP_NEW_USER="$v" ;;
-      PMP_TEMP_ADMIN|RF_TEMP_ADMIN) id_valid_user "$v" && PMP_TEMP_ADMIN="$v" ;;
+      RF_HOSTNAME)   id_valid_host "$v" && ID_HOSTNAME="$v" ;;
+      RF_NEW_USER)   id_valid_user "$v" && ID_NEW_USER="$v" ;;
+      RF_TEMP_ADMIN) id_valid_user "$v" && ID_TEMP_ADMIN="$v" ;;
     esac
   done < "$conf"
 }
 id_save_conf() {
-  [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would save choices to $PMP_CONF"; return 0; }
-  printf 'RF_HOSTNAME="%s"\nRF_NEW_USER="%s"\nRF_TEMP_ADMIN="%s"\n' "$1" "$2" "$3" | sudo tee "$PMP_CONF" >/dev/null
-  sudo chmod 644 "$PMP_CONF"
+  [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would save choices to $ID_CONF"; return 0; }
+  printf 'RF_HOSTNAME="%s"\nRF_NEW_USER="%s"\nRF_TEMP_ADMIN="%s"\n' "$1" "$2" "$3" | sudo tee "$ID_CONF" >/dev/null
+  sudo chmod 644 "$ID_CONF"
 }
 
 id_valid_host() { [[ "$1" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; }
@@ -4336,7 +4299,7 @@ id_stage1_init() {
 
 id_stage2_rename() {
   id_load_conf
-  local old="" nu="$PMP_NEW_USER" ta="${PMP_TEMP_ADMIN:-temp_admin}"
+  local old="" nu="$ID_NEW_USER" ta="${ID_TEMP_ADMIN:-temp_admin}"
   if id kali &>/dev/null; then old=kali
   elif id parrot &>/dev/null; then old=parrot
   else
@@ -4373,7 +4336,7 @@ id_stage2_rename() {
 
 id_stage3_cleanup() {
   id_load_conf
-  local nu="${PMP_NEW_USER:-$(whoami)}" ta="${PMP_TEMP_ADMIN:-temp_admin}"
+  local nu="${ID_NEW_USER:-$(whoami)}" ta="${ID_TEMP_ADMIN:-temp_admin}"
   [ "$(whoami)" = "$nu" ] || { error "Logged in as '$(whoami)', expected '$nu'. Log in as '$nu' first."; return 1; }
   ensure_sudo
   if [ "$ta" != "$nu" ] && id "$ta" &>/dev/null && id_is_human "$ta"; then
@@ -4406,8 +4369,8 @@ cmd_identity_status() {
   local d=""
   id kali &>/dev/null && d=kali; id parrot &>/dev/null && d="${d:+$d, }parrot"
   [ -n "$d" ] && echo -e "  ${YELLOW}Default account still present:${NC} $d" || echo -e "  ${GREEN}No default kali/parrot account${NC}"
-  if [ -n "$PMP_NEW_USER$PMP_TEMP_ADMIN$PMP_HOSTNAME" ]; then
-    echo -e "  ${DIM}Saved plan: host=${PMP_HOSTNAME:-?} user=${PMP_NEW_USER:-?} temp=${PMP_TEMP_ADMIN:-?}${NC}"
+  if [ -n "$ID_NEW_USER$ID_TEMP_ADMIN$ID_HOSTNAME" ]; then
+    echo -e "  ${DIM}Saved plan: host=${ID_HOSTNAME:-?} user=${ID_NEW_USER:-?} temp=${ID_TEMP_ADMIN:-?}${NC}"
   fi
   echo -e "  Next step  $(id_next_stage_label)"
 }
@@ -4416,11 +4379,11 @@ cmd_identity_status() {
 id_next_stage() {
   id_load_conf
   local me; me="$(whoami)"
-  if [ -n "$PMP_NEW_USER" ] && [ "$me" = "$PMP_NEW_USER" ]; then
-    id "${PMP_TEMP_ADMIN:-temp_admin}" &>/dev/null && { echo cleanup; return; }
+  if [ -n "$ID_NEW_USER" ] && [ "$me" = "$ID_NEW_USER" ]; then
+    id "${ID_TEMP_ADMIN:-temp_admin}" &>/dev/null && { echo cleanup; return; }
     echo 'done'; return
   fi
-  if [ -n "$PMP_TEMP_ADMIN" ] && [ "$me" = "$PMP_TEMP_ADMIN" ]; then echo rename; return; fi
+  if [ -n "$ID_TEMP_ADMIN" ] && [ "$me" = "$ID_TEMP_ADMIN" ]; then echo rename; return; fi
   if [ "$me" = kali ] || [ "$me" = parrot ]; then echo init; return; fi
   if id kali &>/dev/null || id parrot &>/dev/null; then echo init; else echo 'done'; fi
 }
@@ -4558,7 +4521,9 @@ _ask_yn() {
 }
 
 _sb_note() {
-  [ "$HW_SB" = on ] && warn "Secure Boot is ON: out-of-tree kernel modules (NVIDIA, Wi-Fi DKMS) must be signed. DKMS will ask you to set a one-time password and enroll a key (MOK) on the next reboot — or disable Secure Boot in firmware."
+  [ "$HW_SB" = on ] || return 0
+  warn "Secure Boot is ON: out-of-tree kernel modules (NVIDIA, Wi-Fi DKMS) must be signed. DKMS will ask you to set a one-time password and enroll a key (MOK) on the next reboot — or disable Secure Boot in firmware."
+  is_parrot && warn "Parrot is not documented as Secure Boot-signed (community reports say to disable it); if you can boot at all, expect extra trouble with DKMS modules."
   return 0
 }
 
@@ -4598,6 +4563,9 @@ sys_baremetal_setup() {
   # 4) GPU compute for hashcat/john (only asked about if a GPU was found)
   case " $HW_GPUS " in
     *" nvidia "*)
+      # Parrot's repo pins an older driver (check: apt-cache policy nvidia-driver) that is built by DKMS
+      # against the running kernel; forum reports of login loops/black screens after installing it are common.
+      is_parrot && warn "Parrot: the repo's NVIDIA driver is built against your running kernel ($(uname -r)) and replaces the GL stack. If it fails you may land on a black screen/login loop — have a snapshot and know how to reach a TTY (Ctrl+Alt+F3)."
       if _ask_yn "NVIDIA GPU found — install the proprietary driver + OpenCL runtime (for hashcat)?"; then
         _sb_note; sys_apt_ensure nvidia-driver nvidia-opencl-icd nvidia-smi
         warn "Reboot, then check with: nvidia-smi   and   hashcat -I"
@@ -4635,9 +4603,9 @@ sys_baremetal_setup() {
 sys_platform_setup() { if is_bare_metal; then sys_baremetal_setup; else sys_check_vm; fi; }
 
 # ═════════════════════════════════════════════════════════════════
-# SYSTEM FIXES — everything the old pimpmykali-style "tools"
+# SYSTEM FIXES — everything the older tools
 # menu offered that isn't a catalogue tool: timezone, keyboard, the
-# "pimpmyupgrade" flow, broken XFCE, PEAS in /opt, full hypervisor
+# upgrade flow, broken XFCE, PEAS in /opt, full hypervisor
 # guest-additions handling. Reach them with:  ./redforge fix <item>
 # or from the interactive menu: M (System maintenance).
 # ═════════════════════════════════════════════════════════════════
@@ -4691,7 +4659,7 @@ sys_install_peas_opt() {
   dry_or_run "Downloading Lin/WinPEAS to /opt/linpeas and /opt/winpeas" _peas_opt_install
 }
 
-# Hypervisor guest additions, full version (pimpmykali check_vm): reinstalls
+# Hypervisor guest additions, full version: reinstalls
 # the right packages for the detected hypervisor, and for VirtualBox also
 # installs the host's matching Guest Additions ISO + the vboxsf group.
 _vbox_iso_install() {
@@ -4732,11 +4700,11 @@ sys_check_vm() {
   esac
 }
 
-# "Pimpmyupgrade": repair sources, make sure headers exist for every
+# Upgrade: repair sources, make sure headers exist for every
 # installed kernel, upgrade, then re-run the hypervisor step.
 sys_fix_upgrade() {
   ensure_sudo
-  step "Pimpmyupgrade — apt upgrade with kernel headers and hypervisor handling"
+  step "Upgrade — apt upgrade with kernel headers and hypervisor handling"
   sys_fix_sources
   sys_apt_ensure dkms build-essential
   local latest k
@@ -4756,7 +4724,7 @@ ${CYAN}FIXES${NC}  ./${APP_CMD} fix <item>
   signkey      Fix the Kali archive signing key (Kali only)
   timezone     Reconfigure the timezone
   keyboard     Reconfigure the keyboard layout
-  upgrade      "Pimpmyupgrade": sources + headers for every kernel + apt upgrade + guest additions
+  upgrade      Sources + headers for every kernel + apt upgrade + guest additions
   vm           Hypervisor guest additions (VirtualBox/VMware/QEMU), full reinstall
   hardware     Bare metal: microcode, firmware, GPU/Wi-Fi drivers, disk health, laptop power
   brokenxfce   Reinstall xfce4-settings and reset power management (XFCE only)
@@ -4772,7 +4740,7 @@ cmd_fix() {
     signkey)         ensure_sudo; sys_kali_signingkey ;;
     timezone)        sys_fix_timezone ;;
     keyboard)        sys_fix_keyboard ;;
-    upgrade|pimpmyupgrade) sys_fix_upgrade ;;
+    upgrade) sys_fix_upgrade ;;
     vm|checkvm)      sys_check_vm ;;
     hardware)        sys_baremetal_setup ;;
     brokenxfce)      sys_fix_brokenxfce ;;

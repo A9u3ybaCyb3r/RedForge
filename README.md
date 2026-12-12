@@ -10,17 +10,14 @@ command before it touches the system. It is a single pure-bash file —
 nothing extra to install to run it (the Python tools it installs bring their
 own python3, which Kali and Parrot ship by default).
 
-Beyond tool installs it can also run the first-run setup for a fresh VM (the
-pimpmykali "N" flow, adapted so it works on both Kali and Parrot), set up
+Beyond tool installs it can also run the first-run setup for a fresh VM or
+physical machine (works on both Kali and Parrot), set up
 Docker or Podman, install two side-by-side Impacket versions, and replace the
 default `kali`/`parrot` account with your own sudo user and hostname.
 
-It is the single tool for the whole post-install workflow — it replaces the
-separate `pimpmypentest` script, whose shell setup (`shell`), user/hostname
-flow (`identity`) and system fixes (`fix`) now live here. Existing setups keep
-working: old `pimpmypentest-…` blocks in `~/.zshrc` are migrated to the new
-`redforge-…` markers automatically on the next `./redforge shell`, and a plan
-left in `/etc/pimpmypentest.conf` is still picked up by `identity`.
+It is the single tool for the whole post-install workflow: tool installs, first-run
+setup (`newvm`), the Exegol-style shell setup (`shell`), user/hostname flow
+(`identity`) and system fixes (`fix`).
 
 A companion [`DOCUMENTATION.md`](./DOCUMENTATION.md) walks through the
 script section by section (distro detection, the install-state system, the
@@ -31,7 +28,13 @@ what v3 added) for anyone extending it.
 
 - Kali Linux or Parrot Security (Debian-based — other Debian derivatives will
   work too, with a warning banner)
-- bash, sudo
+- bash and sudo (run it as your normal user; if started with `sudo` it re-launches as
+  the invoking user so files land in your home)
+- `curl`, `git`, `gpg` and `sha256sum` (all present on Kali and Parrot; `fix-missing`
+  installs any that are not) — downloads are checksum-verified, see
+  [Pinned & verified downloads](#pinned--verified-downloads)
+- x86_64 is the primary target; arm64 is supported for tools that publish arm64
+  builds (see [Bare metal](#bare-metal-physical-machines))
 - `apt-get` reachable (the script never runs `apt update` itself — run
   `sudo apt update && sudo apt upgrade` yourself first)
 
@@ -50,7 +53,7 @@ what v3 added) for anyone extending it.
 ./redforge impacket                 # show installed Impacket versions (stable + latest) and newest on PyPI
 ./redforge impacket repair          # reinstall the distro Impacket packages
 
-./redforge newvm                    # first-run VM setup (pimpmykali "N" flow, Kali + Parrot)
+./redforge newvm                    # first-run VM setup (first-run setup, Kali + Parrot)
 ./redforge fix-missing              # same fixes without the final prompts
 ./redforge my-toolset                # install just your MY_TOOLSET pick (also offered inside newvm)
 ./redforge my-toolset list           # show MY_TOOLSET's tools + install status, without installing
@@ -99,16 +102,25 @@ only the tool you just installed is re-checked.
 
 ### New VM setup (`newvm`, menu `N`)
 
-Port of pimpmykali's `fix_all` that works on both distros. Kali-only steps
-(archive signing key, `kali-undercover`, LightDM theme, SSH wide-compat,
-spike pin) are skipped on Parrot with a note. It sets up apt sources, GRUB
-`mitigations=off`, smb.conf, binfmt, rockyou, Go/pipx paths, power
-management, nmap NSE fixes, a container engine, Chrome, Ghidra, VS Code,
-gowitness/httprobe/assetfinder/waybackrust, a set of dev/everyday packages,
-the pentest tools RedForge already has installers for (including both
-Impacket builds), then **your personal toolset** (below), then hypervisor
-guest tools and cleanup. Python 2/pip2 is intentionally skipped. Preview it
-first with `./redforge --dry-run newvm`.
+The full fix-all bundle, working on both distros. Kali-only steps (archive signing
+key, `kali-undercover`, LightDM theme, the SSH wide-compat config, the spike pin) are
+skipped on Parrot with a note. In order, it: fixes apt sources (Kali, with a backup),
+updates apt, then applies the system fixes (hushlogin, `xhost` for root, GRUB
+`mitigations=off`, smb.conf SMBv1, `binfmt_misc`, nmap NSE scripts), installs
+dev and everyday packages, rockyou and Go/pipx paths, silences the PC speaker,
+sets up a container engine, Chrome, Ghidra, VS Code and
+gowitness/httprobe/assetfinder/waybackrust, installs the tools in `NEWVM_TOOLS`
+(including both Impacket builds, NetExec, Remmina, xfreerdp3, masscan and Naabu),
+then **your personal toolset** (below), then hypervisor guest tools — or, on
+bare metal, the hardware setup. Python 2/pip2 is intentionally skipped.
+
+Before it starts it asks `Proceed?` and shows what will change; `--yes` skips the
+questions and takes each default. On **bare metal** the risky changes (GRUB
+`mitigations=off`, sleep/lock settings, SMBv1, legacy SSH algorithms,
+`/etc/fstab`, the NVIDIA driver) default to *no* — see [Bare metal](#bare-metal-physical-machines).
+Downloads are checksum-verified ([Pinned & verified downloads](#pinned--verified-downloads)),
+and the run ends with a summary and a log in `~/redforge-logs/`. Preview everything first
+with `./redforge --dry-run newvm`.
 
 #### Personal toolset
 
@@ -169,16 +181,25 @@ build and are skipped with a hint (RustScan installs from apt when the distro ca
 `REDFORGE_ARCH=arm64` forces the arm64 selection logic for testing on an x86 box.
 `REDFORGE_VIRT=none` forces bare-metal mode for testing.
 
+**NVIDIA GPUs.** The optional NVIDIA step installs `nvidia-driver`, `nvidia-opencl-icd` and
+`nvidia-smi` (enough for hashcat; Kali's repo has no CUDA toolkit package). It is the riskiest step on real
+hardware: the driver is built against the running kernel and replaces the GL stack, and with Secure Boot on
+the module must be signed (MOK enrollment). Parrot is not documented as Secure-Boot-signed, and its repo
+pins an older driver, so forum reports of black screens/login loops after installing it are common —
+take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* unless you need GPU cracking.
+
 ### System fixes (`fix`, menu `M`)
 
-Everything from the old pimpmykali/pimpmypentest tools menu that isn't a
+Everything from the system-fixes menu that isn't a
 catalogue tool: `fix signkey` (Kali archive key, verified by fingerprint),
-`fix timezone`, `fix keyboard`, `fix upgrade` ("pimpmyupgrade": sources, kernel
+`fix timezone`, `fix keyboard`, `fix upgrade` (sources, kernel
 headers for every installed kernel, `apt upgrade`, then guest additions),
 `fix vm` (hypervisor guest additions: VirtualBox incl. the host-matched Guest
 Additions ISO and the `vboxsf` group, VMware `open-vm-tools`, QEMU/KVM agents),
 `fix brokenxfce`, `fix peas` (Lin/WinPEAS release binaries to `/opt/linpeas`
-and `/opt/winpeas`), `fix vscode` and `fix grub`.
+and `/opt/winpeas`), `fix vscode`, `fix grub`, `fix smb` (allow SMBv1 in the smbclient config for legacy lab
+targets) and `fix ssh` (the Kali legacy-SSH-algorithms client config). On bare metal `grub`, `smb`
+and `ssh` are opt-in: running the fix yourself is the consent.
 
 Deliberately not carried over: the old "Nuke Impacket" option, which
 recursively deleted `impacket*` directories and installed Impacket 0.9.19 on
