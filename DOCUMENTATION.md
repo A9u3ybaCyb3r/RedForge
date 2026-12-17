@@ -27,7 +27,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 9. [Shell setup — Exegol-style zsh](#9-shell-setup--exegol-style-zsh)
 10. [Menu / dispatch](#10-menu--dispatch)
 11. [What v3 added (RedForge)](#11-what-v3-added-redforge)
-12. [The current catalog](#12-the-current-catalog-145-tools-14-categories)
+12. [The current catalog](#12-the-current-catalog-121-tools-14-categories)
 13. [Uninstall](#13-uninstall)
 14. [Unattended runs, logging and sudo handling](#14-unattended-runs-logging-and-sudo-handling)
 15. [Pinned and verified downloads](#15-pinned-and-verified-downloads)
@@ -414,12 +414,12 @@ declare -A CATEGORY_LABEL=(
   [optimize]="System Optimization (VM/Bare-Metal)"
 )
 declare -A CATEGORY_TOOLS=(
-  [osint]="theharvester amass sherlock maigret ghunt sublist3r metagoofil holehe h8mail shodan_cli bbot subfinder breach_parse"
-  [webapp]="ffuf sqlmap nuclei httpx katana feroxbuster wfuzz testssl arjun jwt_tool xsstrike webanalyze cmsmap sslyze"
+  [osint]="theharvester amass sherlock maigret ghunt metagoofil holehe shodan_cli bbot subfinder"
+  [webapp]="ffuf sqlmap nuclei httpx katana feroxbuster wfuzz testssl arjun jwt_tool xsstrike webanalyze sslyze"
   [phishing]="gophish"
-  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k prenum invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer kerbrute enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap windapsearch mitm6 trevorspray pypykatz lsassy donpapi hekatomb powersploit nishang powermad pyldapsearch petitpotam krbrelayx spoolsample dfscoerce shadowcoerce webclientservicescanner plumhound pingcastle sharpldapmonitor sccmhound sift certify forgecert stifle adcspwn add_altsecidmapping whisker nopac sam_the_admin sharpsccm pxethief cmloot dsinternals adcstemplate"
-  [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck printspoofer rawcopy set_userrights"
-  [c2]="penelope sliver rlwrap php_reverse_shell netcat64 chisel donut evilginx pypsrp hydra crowbar"
+  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap trevorspray pypykatz lsassy donpapi hekatomb pyldapsearch petitpotam krbrelayx plumhound pingcastle sharpldapmonitor sccmhound sift certify stifle add_altsecidmapping whisker sharpsccm cmloot dsinternals adcstemplate"
+  [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck set_userrights"
+  [c2]="penelope sliver rlwrap php_reverse_shell chisel donut evilginx pypsrp hydra"
   [pivot]="ligolo_ng rdp2tcp remmina xfreerdp3"
   [recon]="naabu masscan gobuster dirsearch smb_killer udpz rustscan nessus"
   [web]="updog"
@@ -714,22 +714,6 @@ install_coercer() {
   dry_or_run "Installing Coercer via pipx" pipx install coercer
 }
 
-TOOL_NAME[kerbrute]="Kerbrute"
-TOOL_DESC[kerbrute]="Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds."
-TOOL_CHECK[kerbrute]="cmd:kerbrute file:$HOME/go/bin/kerbrute"
-install_kerbrute() {
-  if is_installed_cmd kerbrute || is_installed_file "$HOME/go/bin/kerbrute"; then
-    skip "Kerbrute"
-    return 0
-  fi
-  check_tool go golang-go
-  dry_or_run "Installing kerbrute via go install" go install github.com/ropnop/kerbrute@latest
-  if ! grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null; then
-    echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-    info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-  fi
-}
-
 TOOL_NAME[enum4linux_ng]="enum4linux-ng"
 TOOL_DESC[enum4linux_ng]="Modernized SMB/AD enumeration (users, groups, shares, policy) — actively maintained successor to enum4linux."
 TOOL_CHECK[enum4linux_ng]="apt:enum4linux-ng"
@@ -778,8 +762,8 @@ notable exceptions:
   (`pkinit_tools`, `pywhisker`, `targeted_kerberoast`) are single-file
   upstream scripts with no packaging at all — `wget` + `chmod +x` directly
   into a directory that's already on `$PATH` by pipx's own convention.
-- **`install_kerbrute`** uses `go install` (not apt/pipx) because it's a Go
-  tool with no Debian package; the binary lands in `~/go/bin`, which isn't
+- **`install_subfinder`/`install_webanalyze`** use `go install` (not apt/pipx) because they are Go
+  tools with no Debian package; the binary lands in `~/go/bin`, which isn't
   on `$PATH` by default, so the function appends an `export PATH=...` line
   to `~/.zshrc` the first time (idempotently — it checks `grep -q` first).
 - **`install_sccmsecrets`/others ending in a git-clone + venv** — clone,
@@ -826,16 +810,6 @@ install_php_reverse_shell() {
   ensure_dir "$TOOLS_DIR/shells"
   dry_or_run "Downloading php_reverse_shell.php" bash -c \
     "wget -q -O '$TOOLS_DIR/shells/php_reverse_shell.php' https://raw.githubusercontent.com/ivan-sincek/php-reverse-shell/refs/heads/master/src/reverse/php_reverse_shell.php"
-}
-
-TOOL_NAME[netcat64]="Netcat64 (Windows)"
-TOOL_DESC[netcat64]="Static nc64.exe binary for Windows targets — reverse/bind shells on hosts with no netcat installed."
-TOOL_CHECK[netcat64]="file:$TOOLS_DIR/windows-bins/nc64.exe"
-install_netcat64() {
-  is_installed_file "$TOOLS_DIR/windows-bins/nc64.exe" && { skip "Netcat64"; return 0; }
-  ensure_dir "$TOOLS_DIR/windows-bins"
-  dry_or_run "Downloading nc64.exe" bash -c \
-    "wget -q -O '$TOOLS_DIR/windows-bins/nc64.exe' https://github.com/int0x33/nc.exe/raw/refs/heads/master/nc64.exe"
 }
 
 TOOL_NAME[chisel]="Chisel"
@@ -1428,14 +1402,6 @@ install_ghunt() {
   info "Run 'ghunt login' once to authenticate before using its lookup commands."
 }
 
-TOOL_NAME[sublist3r]="Sublist3r"
-TOOL_DESC[sublist3r]="Subdomain enumeration aggregating multiple search engines and DNS sources."
-TOOL_CHECK[sublist3r]="apt:sublist3r"
-install_sublist3r() {
-  is_installed_apt sublist3r && { skip "Sublist3r"; return 0; }
-  dry_or_run "Installing sublist3r" sudo apt-get install -y -qq sublist3r
-}
-
 TOOL_NAME[metagoofil]="Metagoofil"
 TOOL_DESC[metagoofil]="Harvests public documents (pdf/doc/xls/etc.) from a domain and extracts metadata (authors, software, paths)."
 TOOL_CHECK[metagoofil]="apt:metagoofil"
@@ -1451,15 +1417,6 @@ install_holehe() {
   is_installed_pipx holehe && { skip "Holehe"; return 0; }
   check_tool pipx pipx
   dry_or_run "Installing Holehe via pipx" pipx install holehe
-}
-
-TOOL_NAME[h8mail]="h8mail"
-TOOL_DESC[h8mail]="Email breach/OSINT hunting across breach-data sources (local + API-backed, incl. HaveIBeenPwned)."
-TOOL_CHECK[h8mail]="pipx:h8mail"
-install_h8mail() {
-  is_installed_pipx h8mail && { skip "h8mail"; return 0; }
-  check_tool pipx pipx
-  dry_or_run "Installing h8mail via pipx" pipx install h8mail
 }
 
 TOOL_NAME[shodan_cli]="Shodan CLI"
@@ -2359,7 +2316,7 @@ ones to search for.
 
 ---
 
-## 12. The current catalog (145 tools, 14 categories)
+## 12. The current catalog (121 tools, 14 categories)
 
 Section 8 quotes the original v1 source, so it only covers the tools that
 existed then. This section is generated from the current script and is the
@@ -2394,14 +2351,11 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | Sherlock | `sherlock` | pipx |  | Username enumeration across hundreds of social platforms. |
 | Maigret | `maigret` | pipx |  | Deeper username OSINT than Sherlock — 200+ sites plus profile-detail parsing/report generation. |
 | GHunt | `ghunt` | pipx |  | Google account OSINT — Gaia ID resolution, Calendar, Maps reviews, and other exposed Google account artifacts. |
-| Sublist3r | `sublist3r` | apt |  | Subdomain enumeration aggregating multiple search engines and DNS sources. |
 | Metagoofil | `metagoofil` | apt |  | Harvests public documents (pdf/doc/xls/etc.) from a domain and extracts metadata (authors, software, paths). |
 | Holehe | `holehe` | pipx |  | Checks an email address against 120+ sites' password-reset/signup flows to find where it's registered. |
-| h8mail | `h8mail` | pipx |  | Email breach/OSINT hunting across breach-data sources (local + API-backed, incl. HaveIBeenPwned). |
 | Shodan CLI | `shodan_cli` | pipx |  | Command-line client for Shodan's internet-wide device/service search — quick exposure checks by IP/org/query. |
 | bbot | `bbot` | pipx |  | Recursive OSINT / attack-surface scanner (subdomains, ports, web, cloud buckets) from BlackLantern — modular, chainable recon. |
 | subfinder | `subfinder` | go install |  | Fast passive subdomain enumeration from ProjectDiscovery — pulls from dozens of sources, chains into httpx/nuclei. |
-| breach-parse | `breach_parse` | git clone |  | Greps a local BreachCompilation dataset for a target domain to pull leaked email:password pairs (you supply the dataset). |
 
 ### Web App Pentesting (`webapp`) — 14
 
@@ -2419,7 +2373,6 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | jwt_tool | `jwt_tool` | git clone |  | JWT security testing — signature tampering, alg-confusion, known-key/weak-secret cracking, claim fuzzing. |
 | XSStrike | `xsstrike` | git clone |  | Advanced XSS detection — context-aware payload generation, DOM analysis, WAF fingerprinting/bypass. |
 | webanalyze | `webanalyze` | go install |  | Wappalyzer fingerprinting at scale (Go) — crawl and tech-ID many hosts quickly. |
-| CMSmap | `cmsmap` | pipx |  | Multi-CMS scanner (WordPress/Joomla/Drupal) — enumerates and flags known-vuln versions/plugins. |
 | SSLyze | `sslyze` | pipx |  | Scriptable TLS/SSL configuration scanner (ciphers, protocols, cert chain, known TLS flaws). |
 
 ### Phishing (`phishing`) — 1
@@ -2450,7 +2403,6 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | NetExec | `netexec` | pipx | N | Swiss-army-knife network protocol pentesting tool (SMB/WinRM/LDAP/SSH/etc.) — spiritual successor to CrackMapExec. |
 | SCCMSecrets.py | `sccmsecrets` | git clone |  | Exploits misconfigured SCCM (Configuration Manager) Policies/Network Access Accounts to extract credentials. |
 | Pre2k | `pre2k` | pipx / git clone | M | Finds and exploits pre-Windows 2000 compatible computer accounts with predictable default passwords. |
-| prenum | `prenum` | git clone |  | Windows-based pre2k alternative — finds AD computer accounts with default pre-Windows-2000 passwords, can reflectively load Rubeus/Certify to act on them. |
 | Invoke-Pre2kSpray | `invoke_pre2kspray` | download |  | Low-noise pre2k-style password spray (PowerShell) that skips actively-rotating (recently password-changed) computer accounts. |
 | bofhound | `bofhound` | pipx | M | Parses Beacon Object File (BOF) output from Cobalt Strike/Sliver AD collection into BloodHound-importable JSON — OPSEC-friendly ingestion. |
 | ADExplorerSnapshot.py | `adexplorersnapshot` | pipx |  | Converts a Microsoft-signed AD Explorer snapshot into BloodHound JSON — collect with a legitimate tool, avoid offensive-collector signatures. |
@@ -2461,7 +2413,6 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | Inveigh | `inveigh` | git clone | M | Windows-side LLMNR/NBNS/mDNS spoofer and man-in-the-middle tool (C#/PowerShell, run on a Windows host/relay point). |
 | DomainPasswordSpray | `domain_password_spray` | download | M | PowerShell script for password-spraying an AD domain (respects lockout policy). |
 | Coercer | `coercer` | pipx |  | Automates authentication-coercion attacks (PetitPotam-style) against a list of targets to force them to auth to you. |
-| Kerbrute | `kerbrute` | go install |  | Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds. |
 | enum4linux-ng | `enum4linux_ng` | apt | N | Modernized SMB/AD enumeration (users, groups, shares, policy) — actively maintained successor to enum4linux. |
 | SharpHound | `sharphound` | download |  | Official native Windows BloodHound collector — an OPSEC-tunable alternative to the Python ingestor for on-host collection. |
 | RustHound-CE | `rusthound` | download | M | Cross-platform (Rust) BloodHound Community Edition collector — runs from a Linux attack box, no Windows foothold needed. |
@@ -2470,38 +2421,24 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | adwsdomaindump | `adwsdomaindump` | pipx / git clone | M | Dumps Active Directory information via ADWS (SOAP) rather than LDAP, for a quieter, more evasion-friendly collection footprint. |
 | Rubeus | `rubeus` | git clone | M | Kerberos ticket abuse toolkit (ticket requests/renewal, kerberoasting, ASREPRoasting, ticket harvesting) — .NET, standard Impacket companion. |
 | smbmap | `smbmap` | pipx |  | Enumerates SMB share access/permissions across hosts, and can read/write/exec over shares with creds. |
-| windapsearch | `windapsearch` | git clone |  | Scripted LDAP enumeration (users, groups, privileged accounts, computers) from a Linux box with domain creds. |
-| mitm6 | `mitm6` | pipx | N | IPv6 DNS takeover (rogue DHCPv6 + WPAD) to coerce auth for relaying — pairs with ntlmrelayx. |
 | TREVORspray | `trevorspray` | pipx | M | Modular password sprayer (O365/external) with SSH-proxy IP rotation and lockout/MFA awareness. |
 | pypykatz | `pypykatz` | pipx |  | Pure-Python Mimikatz — parses LSASS minidumps, SAM/SECURITY/SYSTEM hives, and DPAPI offline (no binary on target). |
 | lsassy | `lsassy` | pipx |  | Remotely dumps and parses LSASS across many hosts (also a NetExec module) to harvest credentials at scale. |
 | DonPAPI | `donpapi` | pipx |  | Mass DPAPI secret harvesting across hosts (browser creds, saved RDP/WiFi, vaults) — needs local admin on targets. |
 | HEKATOMB | `hekatomb` | pipx |  | Domain-wide DPAPI harvesting — pulls every machine/user DPAPI blob via the domain backup key and decrypts offline. |
-| PowerSploit (PowerView/PowerUp) | `powersploit` | git clone |  | Classic PowerShell offensive suite — provides PowerView (AD recon/ACL abuse/user hunting), PowerUp (local privesc checks) and Get-GPPPassword. |
-| Nishang | `nishang` | git clone |  | PowerShell offensive framework (shells, Invoke-Mimikatz, enumeration, exfil) for Windows post-exploitation. |
-| Powermad | `powermad` | download |  | Windows-native machine-account creation/management (New-MachineAccount) — the setup step for RBCD attacks. |
 | pyldapsearch | `pyldapsearch` | pipx |  | Runs ad-hoc LDAP queries and logs them in a format BOFHound can convert to BloodHound JSON — the Linux companion to bofhound. |
 | PetitPotam | `petitpotam` | git clone |  | MS-EFSR authentication coercion (classic PetitPotam) — forces a DC/host to authenticate to you for relaying. |
 | krbrelayx | `krbrelayx` | git clone |  | Kerberos relay / unconstrained-delegation TGT capture, plus addspn.py / dnstool.py / printerbug.py / dementor.py helpers. |
-| SpoolSample | `spoolsample` | git clone |  | MS-RPRN (Print Spooler) authentication coercion from Windows (.NET). |
-| DFSCoerce | `dfscoerce` | git clone |  | MS-DFSNM authentication coercion (works when the print spooler is disabled; DFS runs on DCs). |
-| ShadowCoerce | `shadowcoerce` | git clone |  | MS-FSRVP (shadow-copy) authentication coercion — another spooler-off fallback. |
-| WebclientServiceScanner | `webclientservicescanner` | pipx |  | Checks which hosts have the WebClient (WebDAV) service running — prime targets for HTTP-based relay coercion. |
 | PlumHound | `plumhound` | git clone | N | Turns a live BloodHound/Neo4j graph into HTML/CSV reports via canned queries — needs BloodHound + Neo4j running first. |
 | PingCastle | `pingcastle` | download |  | AD security maturity/health audit with a scored HTML report (Windows, run against the domain). |
 | SharpLDAPMonitor | `sharpldapmonitor` | git clone |  | Real-time monitoring of LDAP object/attribute changes in a domain (C#, plus Python/PowerShell versions in the repo). |
 | SCCMHound | `sccmhound` | git clone |  | Collects SCCM/MCM data (local-admin and session info) into BloodHound — uses a SharpHoundCommon submodule, so clone --recursive. |
 | Sift | `sift` | git clone |  | Hunts secrets/sensitive data across filesystems, SMB, AD, and M365 (cross-platform Go CLI). |
 | Certify | `certify` | git clone | M | GhostPack ADCS enumeration/abuse (find vulnerable templates, request/forge certs) — Windows (.NET). |
-| ForgeCert | `forgecert` | git clone |  | GhostPack tool to forge client-auth certs from a stolen CA key (ADCS golden-cert attack) — Windows (.NET). |
 | Stifle | `stifle` | git clone |  | Writes explicit certificate mappings to altSecurityIdentities (ESC14 abuse) — Windows (.NET). |
-| ADCSPwn | `adcspwn` | git clone |  | Relays a coerced machine-account auth to the ADCS web-enrollment endpoint to obtain a cert (needs a WebClient target). |
 | Add-AltSecIDMapping.ps1 | `add_altsecidmapping` | git clone |  | SpecterOps ESC14 toolkit — writes an explicit X509 cert mapping to a victim's altSecurityIdentities attribute. |
 | Whisker | `whisker` | git clone |  | Windows-native Shadow Credentials (writes msDS-KeyCredentialLink) — the on-host counterpart to pywhisker. |
-| noPac | `nopac` | git clone |  | CVE-2021-42278/42287 (sAMAccountName spoofing) — impersonates a DC to DCSync/escalate to Domain Admin (lab/ROE only). |
-| sam-the-admin | `sam_the_admin` | git clone |  | Alternate automated exploit for the same CVE-2021-42278/42287 (sAMAccountName) chain. |
 | SharpSCCM | `sharpsccm` | git clone |  | SCCM/MECM recon and abuse (NAA/credential extraction, client-push coercion) — Windows (.NET). |
-| PXEThief | `pxethief` | git clone |  | Steals and cracks SCCM PXE boot-media secrets (media variables, NAA creds). |
 | CMLoot | `cmloot` | git clone |  | Mines SCCM distribution-point shares for files and credentials (Python port). |
 | DSInternals | `dsinternals` | download |  | Offline NTDS.dit parsing and AD credential/attribute analysis (PowerShell module, Windows). |
 | ADCSTemplate | `adcstemplate` | git clone |  | PowerShell module to export/create AD CS certificate templates — handy for standing up (or studying) vulnerable templates in a lab. |
@@ -2515,8 +2452,6 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | linux-exploit-suggester | `linux_exploit_suggester` | git clone |  | Suggests known local-privesc kernel/CVE exploits based on the target's kernel version and installed packages. |
 | Seatbelt | `seatbelt` | git clone |  | .NET Windows situational-awareness/privesc-check tool (GhostPack) — patch level, AV, autologon creds, tokens, etc. |
 | PrivescCheck | `privesccheck` | git clone |  | PowerShell equivalent of winPEAS/PowerUp — useful on hosts where dropping a .NET binary is too loud. |
-| PrintSpoofer | `printspoofer` | download |  | Abuses SeImpersonatePrivilege via the print spooler named pipe to escalate a service account to SYSTEM (Windows). |
-| RawCopy | `rawcopy` | git clone |  | Raw-copies locked files (NTDS.dit, SAM/SYSTEM hives) using SeBackupPrivilege (Windows). |
 | Set-UserRights.ps1 | `set_userrights` | git clone |  | PowerShell to enumerate/assign Windows user-rights assignments (e.g. grant SeBackup/SeImpersonate) for privesc. |
 
 ### Command & Control / Shells (`c2`) — 11
@@ -2527,13 +2462,11 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | Sliver C2 | `sliver` | apt | M | Full-featured, open-source C2 framework (Cobalt Strike-style implants, cross-platform). |
 | rlwrap | `rlwrap` | apt | M | Readline wrapper — gives raw netcat shells command history and arrow-key line editing before you upgrade them. |
 | PHP Reverse Shell | `php_reverse_shell` | download | M | Single-file PHP reverse shell script for web app RCE / file upload exploitation. |
-| Netcat64 (Windows) | `netcat64` | download | M | Static nc64.exe binary for Windows targets — reverse/bind shells on hosts with no netcat installed. |
 | Chisel | `chisel` | download | N | Single-binary fast TCP/UDP tunneling over HTTP — pairs with Ligolo-ng for pivoting into hosts already reached via C2. |
 | Donut | `donut` | git clone |  | Converts PE/.NET assemblies into position-independent shellcode — used to build custom Sliver stagers/loaders. |
 | Evilginx | `evilginx` | git clone |  | Reverse-proxy phishing framework for session/token capture (bypasses simple MFA) — often the initial-access step feeding a C2 op. |
 | pypsrp | `pypsrp` | custom |  | Python PowerShell Remoting Protocol client (WinRM over NTLM/Kerberos/CredSSP) — installed into its own venv since it is a library, not a CLI. |
 | Hydra | `hydra` | apt | N | THC-Hydra parallel network login brute-forcer (RDP/WinRM/SSH/HTTP and many more). |
-| Crowbar | `crowbar` | git clone |  | Brute-force tool aimed at protocols hydra handles poorly — notably RDP and key-based SSH/OpenVPN. |
 
 ### Pivoting & Tunneling (`pivot`) — 4
 
@@ -2602,7 +2535,7 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 
 ### What `newvm` (option N) installs from this catalog
 
-`NEWVM_TOOLS`: `impacket_stable`, `impacket`, `netexec`, `peass_ng`, `chisel`, `proxychains_ng`, `mitm6`, `amass`, `sqlmap`, `hydra`, `wfuzz`, `ffuf`, `gobuster`, `enum4linux_ng`, `theharvester`, `plumhound`, `remmina`, `xfreerdp3`, `masscan`, `naabu`.
+`NEWVM_TOOLS`: `impacket_stable`, `impacket`, `netexec`, `peass_ng`, `chisel`, `proxychains_ng`, `amass`, `sqlmap`, `hydra`, `wfuzz`, `ffuf`, `gobuster`, `enum4linux_ng`, `theharvester`, `plumhound`, `remmina`, `xfreerdp3`, `masscan`, `naabu`.
 After the system fixes and base packages, `sys_newvm_tools` runs
 `install_tool` on each of these; then, if you answer yes, `sys_my_toolset`
 does the same for every key in `MY_TOOLSET`. A tool in both lists is simply
