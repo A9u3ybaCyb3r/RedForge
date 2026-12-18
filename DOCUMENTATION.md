@@ -27,7 +27,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 9. [Shell setup — Exegol-style zsh](#9-shell-setup--exegol-style-zsh)
 10. [Menu / dispatch](#10-menu--dispatch)
 11. [What v3 added (RedForge)](#11-what-v3-added-redforge)
-12. [The current catalog](#12-the-current-catalog-121-tools-14-categories)
+12. [The current catalog](#12-the-current-catalog-122-tools-14-categories)
 13. [Uninstall](#13-uninstall)
 14. [Unattended runs, logging and sudo handling](#14-unattended-runs-logging-and-sudo-handling)
 15. [Pinned and verified downloads](#15-pinned-and-verified-downloads)
@@ -417,7 +417,7 @@ declare -A CATEGORY_TOOLS=(
   [osint]="theharvester amass sherlock maigret ghunt metagoofil holehe shodan_cli bbot subfinder"
   [webapp]="ffuf sqlmap nuclei httpx katana feroxbuster wfuzz testssl arjun jwt_tool xsstrike webanalyze sslyze"
   [phishing]="gophish"
-  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap trevorspray pypykatz lsassy donpapi hekatomb pyldapsearch petitpotam krbrelayx plumhound pingcastle sharpldapmonitor sccmhound sift certify stifle add_altsecidmapping whisker sharpsccm cmloot dsinternals adcstemplate"
+  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer kerbrute enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap trevorspray pypykatz lsassy donpapi hekatomb pyldapsearch petitpotam krbrelayx plumhound pingcastle sharpldapmonitor sccmhound sift certify stifle add_altsecidmapping whisker sharpsccm cmloot dsinternals adcstemplate"
   [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck set_userrights"
   [c2]="penelope sliver rlwrap php_reverse_shell chisel donut evilginx pypsrp hydra"
   [pivot]="ligolo_ng rdp2tcp remmina xfreerdp3"
@@ -762,7 +762,7 @@ notable exceptions:
   (`pkinit_tools`, `pywhisker`, `targeted_kerberoast`) are single-file
   upstream scripts with no packaging at all — `wget` + `chmod +x` directly
   into a directory that's already on `$PATH` by pipx's own convention.
-- **`install_subfinder`/`install_webanalyze`** use `go install` (not apt/pipx) because they are Go
+- **`install_kerbrute`/`install_subfinder`/`install_webanalyze`** use `go install` (not apt/pipx) because they are Go
   tools with no Debian package; the binary lands in `~/go/bin`, which isn't
   on `$PATH` by default, so the function appends an `export PATH=...` line
   to `~/.zshrc` the first time (idempotently — it checks `grep -q` first).
@@ -1965,8 +1965,12 @@ SHELL
 SYSTEM & VM SETUP
   newvm                       First-run: fix-missing + personal toolset + guest tools (+ optional root login)
   fix-missing                 Full-parity fixes (headers, tools, rockyou, go/pipx, grub, sources, smb, binfmt)
-  my-toolset                  Install just your MY_TOOLSET pick (also offered inside newvm)
-  my-toolset list             Show MY_TOOLSET's tools + install status, without installing anything
+  my-toolset                  Install your personal toolset (also offered inside newvm)
+  my-toolset list             Show your toolset's tools + install status, without installing anything
+  my-toolset edit|add|remove|extras|reset   Edit the saved toolset (~/.config/redforge/toolset.conf)
+  update [target…]            Update outdated tools (apt, pipx, git clones, Go) after showing the plan; --no-refresh skips apt update
+  outdated [--all] [target…]  Check installed tools against apt / PyPI / git pins / Go (read-only)
+  state [list|sync|path|reset]  Show the install state file
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
   fix <item>                  signkey | timezone | keyboard | upgrade | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
@@ -2316,7 +2320,7 @@ ones to search for.
 
 ---
 
-## 12. The current catalog (121 tools, 14 categories)
+## 12. The current catalog (122 tools, 14 categories)
 
 Section 8 quotes the original v1 source, so it only covers the tools that
 existed then. This section is generated from the current script and is the
@@ -2413,6 +2417,7 @@ function: apt, pipx, go install, git clone, download (binary/script), or custom.
 | Inveigh | `inveigh` | git clone | M | Windows-side LLMNR/NBNS/mDNS spoofer and man-in-the-middle tool (C#/PowerShell, run on a Windows host/relay point). |
 | DomainPasswordSpray | `domain_password_spray` | download | M | PowerShell script for password-spraying an AD domain (respects lockout policy). |
 | Coercer | `coercer` | pipx |  | Automates authentication-coercion attacks (PetitPotam-style) against a list of targets to force them to auth to you. |
+| Kerbrute | `kerbrute` | go install |  | Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds. |
 | enum4linux-ng | `enum4linux_ng` | apt | N | Modernized SMB/AD enumeration (users, groups, shares, policy) — actively maintained successor to enum4linux. |
 | SharpHound | `sharphound` | download |  | Official native Windows BloodHound collector — an OPSEC-tunable alternative to the Python ingestor for on-host collection. |
 | RustHound-CE | `rusthound` | download | M | Cross-platform (Rust) BloodHound Community Edition collector — runs from a Linux attack box, no Windows foothold needed. |

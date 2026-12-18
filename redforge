@@ -17,7 +17,7 @@
 set -uo pipefail
 ORIG_ARGS=("$@")
 
-VERSION="3.0.0"
+VERSION="3.1.0"
 # Display name — change this one line to rename the tool in every
 # screen. Command examples follow the actual file name you run.
 APP_NAME="RedForge"
@@ -54,8 +54,8 @@ done
 if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = "dumb" ]; then
   GREEN='' YELLOW='' RED='' CYAN='' BRAND='' DIM='' NC=''
 fi
-BOLD=$'\033[1m'; MAGENTA=$'\033[0;35m'
-[ -z "$NC" ] && { BOLD=''; MAGENTA=''; }
+BOLD=$'\033[1m'
+[ -z "$NC" ] && BOLD=''
 
 # ── sudo shim ────────────────────────────────────────────────────
 # Every privileged call in this file goes through `sudo`. This function:
@@ -511,9 +511,15 @@ is_installed_pipx() {
   # out makes the function's result purely the grep below.
   local want list
   want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
-  list="$(pipx list --short 2>/dev/null | awk '{print $1}' | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
+  if [ -z "${_PIPX_SHORT_OK:-}" ]; then
+    _PIPX_SHORT="$(pipx list --short 2>/dev/null | awk '{print $1}' | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
+    _PIPX_SHORT_OK=1
+  fi
+  list="$_PIPX_SHORT"
   grep -qx "$want" <<<"$list"
 }
+# `pipx list` is slow, so its result is cached per run; call this after anything that installs/removes a pipx tool.
+pipx_cache_clear() { _PIPX_SHORT_OK=""; _PIPX_SHORT=""; _PIPX_LOADED=""; }
 is_installed_cmd()  { command -v "$1" &>/dev/null; }
 is_installed_file() { [ -e "$1" ]; }
 
@@ -743,7 +749,7 @@ declare -A CATEGORY_TOOLS=(
   [osint]="theharvester amass sherlock maigret ghunt metagoofil holehe shodan_cli bbot subfinder"
   [webapp]="ffuf sqlmap nuclei httpx katana feroxbuster wfuzz testssl arjun jwt_tool xsstrike webanalyze sslyze"
   [phishing]="gophish"
-  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap trevorspray pypykatz lsassy donpapi hekatomb pyldapsearch petitpotam krbrelayx plumhound pingcastle sharpldapmonitor sccmhound sift certify stifle add_altsecidmapping whisker sharpsccm cmloot dsinternals adcstemplate"
+  [ad]="impacket_stable impacket bloodhound bloodhound_ctl bloodhound_cli bloodhound_py bloodbash bloodyad certipy_ad asrepcatcher ldapdomaindump adidnsdump group3r adrecon adpathfinder netexec sccmsecrets pre2k invoke_pre2kspray bofhound adexplorersnapshot pkinit_tools pywhisker targeted_kerberoast timeroast inveigh domain_password_spray coercer kerbrute enum4linux_ng sharphound rusthound soaphound soapy adwsdomaindump rubeus smbmap trevorspray pypykatz lsassy donpapi hekatomb pyldapsearch petitpotam krbrelayx plumhound pingcastle sharpldapmonitor sccmhound sift certify stifle add_altsecidmapping whisker sharpsccm cmloot dsinternals adcstemplate"
   [privesc]="peass_ng pspy linux_exploit_suggester seatbelt privesccheck set_userrights"
   [c2]="penelope sliver rlwrap php_reverse_shell chisel donut evilginx pypsrp hydra"
   [pivot]="ligolo_ng rdp2tcp remmina xfreerdp3"
@@ -1138,6 +1144,19 @@ install_coercer() {
   dry_or_run "Installing Coercer via pipx" pipx install coercer
 }
 
+TOOL_NAME[kerbrute]="Kerbrute"
+TOOL_DESC[kerbrute]="Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds."
+TOOL_CHECK[kerbrute]="cmd:kerbrute file:$HOME/go/bin/kerbrute"
+install_kerbrute() {
+  if is_installed_cmd kerbrute || is_installed_file "$HOME/go/bin/kerbrute"; then
+    skip "Kerbrute"
+    return 0
+  fi
+  check_tool go golang-go
+  dry_or_run "Installing kerbrute via go install" go install "$(rf_go_spec github.com/ropnop/kerbrute)"
+  go_path_to_zshrc
+}
+
 TOOL_NAME[enum4linux_ng]="enum4linux-ng"
 TOOL_DESC[enum4linux_ng]="Modernized SMB/AD enumeration (users, groups, shares, policy) — actively maintained successor to enum4linux."
 TOOL_CHECK[enum4linux_ng]="apt:enum4linux-ng"
@@ -1442,10 +1461,7 @@ install_naabu() {
   check_tool go golang-go
   apt_install libpcap-dev "the libpcap development headers (naabu won't build without them)"
   dry_or_run "Installing naabu via go install" go install -v "$(rf_go_spec github.com/projectdiscovery/naabu/v2/cmd/naabu)"
-  if ! grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null; then
-    echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-    info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-  fi
+  go_path_to_zshrc
 }
 
 TOOL_NAME[gobuster]="Gobuster"
@@ -2080,10 +2096,7 @@ install_subfinder() {
   if is_installed_cmd subfinder || is_installed_file "$HOME/go/bin/subfinder"; then skip "subfinder"; return 0; fi
   check_tool go golang-go
   dry_or_run "Installing subfinder via go install" go install "$(rf_go_spec github.com/projectdiscovery/subfinder/v2/cmd/subfinder)"
-  if ! grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null; then
-    echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-    info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-  fi
+  go_path_to_zshrc
 }
 
 # ── Web App Pentesting (additions) ─────────────────────────────
@@ -2094,10 +2107,7 @@ install_webanalyze() {
   if is_installed_cmd webanalyze || is_installed_file "$HOME/go/bin/webanalyze"; then skip "webanalyze"; return 0; fi
   check_tool go golang-go
   dry_or_run "Installing webanalyze via go install" go install "$(rf_go_spec github.com/rverton/webanalyze/cmd/webanalyze)"
-  if ! grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null; then
-    echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-    info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-  fi
+  go_path_to_zshrc
 }
 
 TOOL_NAME[sslyze]="SSLyze"
@@ -2834,6 +2844,9 @@ ${CYAN}GET STARTED${NC}
   version                     Print the version
   list                        List all categories and tools with install status
   search <term>               Find a tool by name or description
+  outdated [--all] [target]   Check installed tools against apt / PyPI / git pins / Go (read-only); target = category or tool
+  update [target…]            Update outdated tools (apt, pipx, git clones, Go) after showing the plan; --no-refresh skips apt update; --latest ignores pins
+  state [list|sync|path|reset]  Show the install state file (~/.config/redforge/installed.tsv)
   impacket [repair]           Show installed Impacket versions (stable + latest) and newest on PyPI; repair reinstalls the distro build
 
 ${CYAN}INSTALL${NC}
@@ -2850,8 +2863,12 @@ ${CYAN}SHELL${NC}
 ${CYAN}SYSTEM & VM SETUP${NC}
   newvm                       First-run: fix-missing + personal toolset + guest tools (+ optional root login)
   fix-missing                 Full-parity fixes (headers, tools, rockyou, go/pipx, grub, sources, smb, binfmt)
-  my-toolset                  Install just your MY_TOOLSET pick (also offered inside newvm)
-  my-toolset list             Show MY_TOOLSET's tools + install status, without installing anything
+  my-toolset                  Install your personal toolset (also offered inside newvm)
+  my-toolset list             Show your toolset's tools + install status, without installing anything
+  my-toolset edit             Pick your toolset with arrow keys + space (saved to ~/.config/redforge/toolset.conf)
+  my-toolset add|remove <t>   Add or remove tools without the picker
+  my-toolset extras           Install your toolset first, then pick extra tools for this engagement
+  my-toolset reset            Go back to the built-in default toolset
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
   fix <item>                  signkey | timezone | keyboard | upgrade | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
@@ -2868,12 +2885,13 @@ ${CYAN}OPTIONS${NC}
   --latest                    Ignore pins; fetch upstream latest (checked against GitHub's release digest when it has one)
   --strict                    Refuse any download that has no pin/checksum to verify it
   --allow-unverified          Allow running an unpinned vendor install script (still shows you its sha256)
+  --plain                     Numbered menus instead of arrow-key menus (automatic without a TTY)
   --no-color                  No colors (also honours NO_COLOR; automatic when piped)
   -V, --version               Print the version
   -h, --help                  This help
 
 ${CYAN}MENU SHORTCUTS${NC}
-  1-N pick a category · /term search · D doctor · ? help · Q quit
+  Arrow keys + Enter · space ticks tools · /term search · Esc back/quit  (--plain = numbered menus with letters)
 
 ${CYAN}EXAMPLES${NC}
   ./${APP_CMD} search kerberos
@@ -2891,7 +2909,7 @@ EOF
 # Suggest the closest known command for a typo.
 suggest_command() {
   local bad="$1" c
-  for c in menu list install install-all uninstall pins shell newvm fix-missing my-toolset vm-tools mirror hardware fix identity container impacket enable-root maintenance doctor search version help; do
+  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity container impacket enable-root maintenance doctor search version help; do
     if [[ "$c" == "$bad"* || "$bad" == "$c"* || "${c//-/}" == *"${bad//-/}"* ]]; then
       echo "$c"; return 0
     fi
@@ -2942,9 +2960,12 @@ _install_tool_impl() {
 }
 
 install_tool() {
+  pipx_cache_clear
   _install_tool_impl "$@"
   local rc=$?
+  pipx_cache_clear
   refresh_tool "$1"
+  [ "$rc" -eq 0 ] && state_record "$1"
   return $rc
 }
 
@@ -3262,6 +3283,17 @@ sys_apt_ensure() {
 sys_fix_rockyou() {
   [ -f /usr/share/wordlists/rockyou.txt.gz ] || { skip "rockyou (already decompressed or absent)"; return 0; }
   dry_or_run "Decompressing rockyou.txt" sudo gzip -df /usr/share/wordlists/rockyou.txt.gz
+}
+
+# Make `go install` binaries reachable: append $HOME/go/bin to ~/.zshrc once. Never writes in --dry-run.
+go_path_to_zshrc() {
+  grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null && return 0
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would add \$HOME/go/bin to PATH in ~/.zshrc"
+    return 0
+  fi
+  echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
+  info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
 }
 
 sys_go_pipx_path() {
@@ -3655,11 +3687,12 @@ sys_newvm_tools() {
 
 # ── Personal toolset — your own pick, installed on every new VM ──
 # Edit this list to add/remove what `newvm` brings along for you.
-MY_TOOLSET="ligolo_ng rubeus mimikatz php_reverse_shell pkinit_tools pywhisker \
+DEFAULT_MY_TOOLSET="ligolo_ng rubeus mimikatz php_reverse_shell pkinit_tools pywhisker \
 targeted_kerberoast sliver lazagne sysinternals certify updog adidnsdump soapy \
 adwsdomaindump bofhound inveigh domain_password_spray trevorspray smb_killer udpz \
 rusthound penelope rlwrap pre2k bloodhound bloodhound_ctl \
 bloodyad naabu nuclei httpx katana feroxbuster dirsearch bloodbash"
+MY_TOOLSET="$DEFAULT_MY_TOOLSET"   # replaced by ~/.config/redforge/toolset.conf when you save one (load_my_toolset)
 sys_my_toolset() {
   local k
   step "Personal toolset"
@@ -3697,7 +3730,7 @@ sys_my_toolset_list() {
     echo -e "      ${DIM}${TOOL_DESC[$k]}${NC}"
     n=$((n+1))
   done
-  echo -e "\n${DIM}${n} tool(s) in your personal toolset (edit MY_TOOLSET in the script to change). Install with: ./${APP_CMD} my-toolset${NC}"
+  echo -e "\n${DIM}${n} tool(s) in your personal toolset (change it with: ./${APP_CMD} my-toolset edit). Install with: ./${APP_CMD} my-toolset${NC}"
 }
 
 # ── the "fix missing" bundle ──
@@ -3868,6 +3901,7 @@ sys_mirror_speedtest() {
 
 # ── system maintenance submenu ────────────────────────────────
 sys_maintenance_menu() {
+  if ui_interactive; then system_menu_ui; return; fi
   while true; do
     clear 2>/dev/null || true
     scan_tool_counts
@@ -4498,6 +4532,7 @@ cmd_fix() {
 # ── Interactive menu ─────────────────────────────────────────────
 category_menu() {
   local cat="$1"
+  if ui_interactive; then category_menu_ui "$cat"; return; fi
   while true; do
     clear 2>/dev/null || true
     local cat_installed cat_total
@@ -4557,6 +4592,1005 @@ category_menu() {
   done
 }
 
+# ═════════════════════════════════════════════════════════════════
+# STATE FILE + OUTDATED CHECK
+#
+# ~/.config/redforge/installed.tsv records every tool this script has
+# installed (or "adopted" — found already present): how it was installed
+# (apt/pipx/git/go/file/container), the version or commit it had, and
+# when. `outdated` compares that against what upstream/pins offer.
+#   key<TAB>method<TAB>ref<TAB>date<TAB>source      (source: installed|adopted)
+# Plain TSV on purpose: no jq/python needed to read or repair it.
+# ═════════════════════════════════════════════════════════════════
+STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/redforge"
+STATE_FILE="$STATE_DIR/installed.tsv"
+TOOLSET_FILE="$STATE_DIR/toolset.conf"
+declare -A ST_METHOD=() ST_REF=() ST_DATE=() ST_SRC=()
+ST_LOADED=""
+
+state_load() {
+  [ -n "$ST_LOADED" ] && return 0
+  ST_LOADED=1; ST_METHOD=(); ST_REF=(); ST_DATE=(); ST_SRC=()
+  [ -r "$STATE_FILE" ] || return 0
+  local k m r d s
+  while IFS=$'\t' read -r k m r d s; do
+    case "$k" in ''|'#'*) continue ;; esac
+    ST_METHOD[$k]="$m"; ST_REF[$k]="${r:--}"; ST_DATE[$k]="${d:--}"; ST_SRC[$k]="${s:-adopted}"
+  done < "$STATE_FILE"
+}
+
+state_save() {
+  [ "$DRY_RUN" = true ] && return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 1
+  local tmp k
+  tmp="$(mktemp "$STATE_DIR/.installed.XXXXXX")" || return 1
+  {
+    printf '# %s install state — key<TAB>method<TAB>ref<TAB>date<TAB>source (installed|adopted)\n' "$APP_NAME"
+    for k in $(printf '%s\n' "${!ST_METHOD[@]}" | sort); do
+      printf '%s\t%s\t%s\t%s\t%s\n' "$k" "${ST_METHOD[$k]}" "${ST_REF[$k]:--}" "${ST_DATE[$k]:--}" "${ST_SRC[$k]:-adopted}"
+    done
+  } > "$tmp" && mv -f "$tmp" "$STATE_FILE" || { rm -f "$tmp"; return 1; }
+}
+
+# pipx data (one `pipx list --json` per run, cleared whenever tools change)
+_PIPX_LOADED=""
+declare -A _PIPX_VER=() _PIPX_SRC=()
+_pipx_norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g'; }
+_pipx_load() {
+  [ -n "$_PIPX_LOADED" ] && return 0
+  _PIPX_LOADED=1; _PIPX_VER=(); _PIPX_SRC=()
+  command -v pipx >/dev/null 2>&1 || return 0
+  local json n v s
+  json="$(pipx list --json 2>/dev/null)" || true
+  [ -n "$json" ] || return 0
+  while IFS=$'\t' read -r n v s; do
+    [ -n "$n" ] || continue
+    n="$(_pipx_norm "$n")"; _PIPX_VER[$n]="$v"; _PIPX_SRC[$n]="${s:--}"
+  done < <(printf '%s' "$json" | python3 -I -c '
+import sys, json
+d = json.load(sys.stdin)
+for name, info in (d.get("venvs") or {}).items():
+    m = (info.get("metadata") or {}).get("main_package") or {}
+    print("%s\t%s\t%s" % (name, m.get("package_version") or "-", m.get("package_or_url") or "-"))
+' 2>/dev/null)
+}
+
+# Binary built by `go install` → "<main package path>\t<module version>\t<module>"
+_go_info() {
+  command -v go >/dev/null 2>&1 || { printf -- '-\t-\t-\n'; return 0; }
+  go version -m "$1" 2>/dev/null | awk -F'\t' '
+    $2=="path" { p=$3 }
+    $2=="mod" && m=="" { m=$3; v=$4 }
+    END { printf "%s\t%s\t%s\n", (p?p:"-"), (v?v:"-"), (m?m:"-") }'
+}
+
+# state_probe <key> → "method<TAB>ref<TAB>target" for an installed tool; rc 1 if not installed.
+state_probe() {
+  local key="$1" line kind target ref
+  tool_is_installed "$key" || return 1
+  line="$(_uninst_plan "$key" 2>/dev/null | head -1)"
+  [ -n "$line" ] || { printf 'unknown\t-\t-\n'; return 0; }
+  IFS='|' read -r kind target <<<"$line"
+  case "$kind" in
+    apt)  ref="$(dpkg-query -W -f='${Version}' "$target" 2>/dev/null)"; printf 'apt\t%s\t%s\n' "${ref:--}" "$target" ;;
+    pipx) _pipx_load; printf 'pipx\t%s\t%s\n' "${_PIPX_VER[$(_pipx_norm "$target")]:--}" "$target" ;;
+    rm)
+      if [ -d "$target/.git" ]; then
+        ref="$(git -C "$target" rev-parse HEAD 2>/dev/null)"; printf 'git\t%s\t%s\n' "${ref:--}" "$target"
+      elif [[ "$target" == "$HOME/go/bin/"* ]]; then
+        ref="$(_go_info "$target" | cut -f2)"; printf 'go\t%s\t%s\n' "${ref:--}" "$target"
+      else printf 'file\t-\t%s\n' "$target"; fi ;;
+    compose-down) printf 'container\t-\t%s\n' "$target" ;;
+    *) printf 'manual\t-\t-\n' ;;
+  esac
+}
+
+state_record() {
+  local key="$1" out m r
+  [ "$DRY_RUN" = true ] && return 0
+  [ -n "${TOOL_CHECK[$key]:-}" ] || return 0
+  state_load
+  if out="$(state_probe "$key")"; then
+    IFS=$'\t' read -r m r _ <<<"$out"
+    ST_METHOD[$key]="$m"; ST_REF[$key]="${r:--}"; ST_DATE[$key]="$(date +%F)"; ST_SRC[$key]=installed
+    state_save
+  fi
+  return 0
+}
+
+state_forget_if_gone() {
+  local key="$1"
+  state_load
+  [ -n "${ST_METHOD[$key]:-}" ] || return 0
+  tool_is_installed "$key" && return 0
+  unset "ST_METHOD[$key]" "ST_REF[$key]" "ST_DATE[$key]" "ST_SRC[$key]"
+  state_save
+}
+
+# Adopt tools that are already installed but not in the state file (first
+# run, or tools installed by hand) and drop entries for tools that are gone.
+state_sync() {
+  state_load
+  local cat key out m r changed=0
+  for cat in "${CATEGORY_KEYS[@]}"; do
+    for key in ${CATEGORY_TOOLS[$cat]}; do
+      [ -n "${TOOL_CHECK[$key]:-}" ] || continue
+      if tool_is_installed "$key"; then
+        if [ -z "${ST_METHOD[$key]:-}" ]; then
+          out="$(state_probe "$key")" || continue
+          IFS=$'\t' read -r m r _ <<<"$out"
+          ST_METHOD[$key]="$m"; ST_REF[$key]="${r:--}"; ST_DATE[$key]="$(date +%F)"; ST_SRC[$key]=adopted
+          changed=1
+        fi
+      elif [ -n "${ST_METHOD[$key]:-}" ]; then
+        unset "ST_METHOD[$key]" "ST_REF[$key]" "ST_DATE[$key]" "ST_SRC[$key]"; changed=1
+      fi
+    done
+  done
+  [ "$changed" = 1 ] && state_save
+  return 0
+}
+
+cmd_state() {
+  case "${1:-list}" in
+    path) echo "$STATE_FILE" ;;
+    sync) state_sync; state_load; info "State synced — ${#ST_METHOD[@]} tool(s) tracked in $STATE_FILE" ;;
+    reset) rm -f "$STATE_FILE"; ST_LOADED=""; info "State file removed — it is rebuilt on the next install/outdated run." ;;
+    list|"")
+      state_sync; state_load
+      [ "${#ST_METHOD[@]}" -gt 0 ] || { warn "Nothing tracked yet."; return 0; }
+      echo -e "${BOLD}Tracked tools${NC}  ${DIM}($STATE_FILE)${NC}\n"
+      printf "  ${DIM}%-26s %-10s %-22s %-11s %s${NC}\n" TOOL METHOD VERSION/COMMIT DATE SOURCE
+      local k
+      for k in $(printf '%s\n' "${!ST_METHOD[@]}" | sort); do
+        printf "  %-26s %-10s %-22s %-11s %s\n" "${TOOL_NAME[$k]:-$k}" "${ST_METHOD[$k]}" "${ST_REF[$k]:0:20}" "${ST_DATE[$k]}" "${ST_SRC[$k]}"
+      done
+      echo -e "\n  ${DIM}${#ST_METHOD[@]} tracked · 'installed' = put here by $APP_NAME, 'adopted' = already present when first seen${NC}" ;;
+    *) error "Usage: ./${APP_CMD} state [list|sync|path|reset]"; return 1 ;;
+  esac
+}
+
+# ── outdated ─────────────────────────────────────────────────────
+_git_upstream() { timeout 20 git ls-remote "$1" HEAD 2>/dev/null | awk '{print $1; exit}'; }
+_pypi_latest() {
+  curl -fsS --max-time 8 "https://pypi.org/pypi/$1/json" 2>/dev/null \
+    | python3 -I -c 'import sys,json; print(json.load(sys.stdin)["info"]["version"])' 2>/dev/null
+}
+_go_latest() {
+  local esc; esc="$(printf '%s' "$1" | sed -E 's/[A-Z]/!\L&/g')"
+  curl -fsS --max-time 8 "https://proxy.golang.org/${esc}/@latest" 2>/dev/null \
+    | python3 -I -c 'import sys,json; print(json.load(sys.stdin)["Version"])' 2>/dev/null
+}
+_ver_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+
+# outdated_check <key> → "status<TAB>method<TAB>installed<TAB>available"
+#   status: current | outdated | untracked | unknown
+outdated_check() {
+  local key="$1" out m r target st="unknown" inst="" avail="" url sha src cand p v mod name
+  out="$(state_probe "$key")" || return 1
+  IFS=$'\t' read -r m r target <<<"$out"
+  pins_load
+  case "$m" in
+    apt)
+      inst="$r"
+      cand="$(apt-cache policy "$target" 2>/dev/null | awk '/Candidate:/{print $2; exit}')"
+      avail="${cand:--}"
+      if [ -z "$cand" ] || [ "$cand" = "(none)" ] || [ "$cand" = "$r" ]; then st=current
+      elif dpkg --compare-versions "$cand" gt "$r" 2>/dev/null; then st=outdated
+      else st=current; fi ;;
+    pipx)
+      _pipx_load
+      name="$(_pipx_norm "$target")"; src="${_PIPX_SRC[$name]:--}"; inst="$r"
+      if [[ "$src" == git+* ]]; then
+        url="${src#git+}"; sha=""
+        if [[ "$url" =~ ^(.+)@([0-9a-f]{7,40})$ ]]; then url="${BASH_REMATCH[1]}"; sha="${BASH_REMATCH[2]}"; fi
+        if [ "$PIN_MODE" != latest ] && [ -n "${PIN_GIT[$(_pin_norm "$url")]:-}" ]; then avail="${PIN_GIT[$(_pin_norm "$url")]}"
+        else avail="$(_git_upstream "$url")"; fi
+        inst="${sha:-unpinned}"
+        if [ -z "$avail" ]; then st=unknown
+        elif [ -z "$sha" ]; then st=outdated      # installed unpinned — can't prove it matches
+        elif [ "$sha" = "$avail" ] || [[ "$avail" == "$sha"* ]]; then st=current
+        else st=outdated; fi
+      else
+        avail="$(_pypi_latest "$name")"
+        if [ -z "$avail" ]; then st=unknown
+        elif [ "$avail" = "$r" ]; then st=current
+        elif _ver_gt "$avail" "$r"; then st=outdated
+        else st=current; fi
+      fi ;;
+    git)
+      inst="$r"
+      url="$(git -C "$target" remote get-url origin 2>/dev/null)"
+      if [ "$PIN_MODE" != latest ] && [ -n "${PIN_GIT[$(_pin_norm "$url")]:-}" ]; then avail="${PIN_GIT[$(_pin_norm "$url")]}"
+      else avail="$(_git_upstream "$url")"; fi
+      if [ -z "$avail" ] || [ "$inst" = "-" ]; then st=unknown
+      elif [ "$inst" = "$avail" ]; then st=current
+      else st=outdated; fi ;;
+    go)
+      IFS=$'\t' read -r p v mod <<<"$(_go_info "$target")"
+      inst="$v"
+      if [ "$PIN_MODE" != latest ] && [ -n "${PIN_GO[$p]:-}" ]; then avail="${PIN_GO[$p]}"
+      elif [ "$mod" != "-" ]; then avail="$(_go_latest "$mod")"; fi
+      if [ -z "$avail" ] || [ "$inst" = "-" ]; then st=unknown
+      elif [ "$inst" = "$avail" ]; then st=current
+      elif _ver_gt "$avail" "$inst"; then st=outdated
+      else st=current; fi ;;
+    *) st=untracked ;;
+  esac
+  printf '%s\t%s\t%s\t%s\n' "$st" "$m" "${inst:--}" "${avail:--}"
+}
+
+_short_ref() {  # long commit hashes → 8 chars; everything else untouched (max 20)
+  local v="$1"
+  [[ "$v" =~ ^[0-9a-f]{40}$ ]] && v="${v:0:8}"
+  printf '%s' "${v:0:20}"
+}
+
+cmd_outdated() {
+  local show_all=false targets=() a keys=() k cat n=0 i=0 line st m inst avail
+  for a in "$@"; do case "$a" in --all|-a) show_all=true ;; *) targets+=("$a") ;; esac; done
+  banner
+  state_sync; state_load
+  _update_resolve_keys "${targets[@]}" || return 1
+  keys=("${UPD_KEYS[@]}")
+  [ "${#keys[@]}" -gt 0 ] || { warn "No installed tools to check."; return 0; }
+
+  step "Checking ${#keys[@]} installed tool(s) against upstream — mode: $([ "$PIN_MODE" = latest ] && echo 'latest upstream' || echo 'pinned versions (redforge.pins)')"
+  local rows_out=() rows_unk=() rows_cur=() rows_unt=() frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+  for k in "${keys[@]}"; do
+    i=$((i + 1))
+    [ -t 1 ] && printf "\r${CYAN}%s${NC} [%d/%d] %-32.32s" "${frames:$((i % ${#frames})):1}" "$i" "${#keys[@]}" "${TOOL_NAME[$k]}"
+    line="$(outdated_check "$k")" || continue
+    IFS=$'\t' read -r st m inst avail <<<"$line"
+    line="$(printf '%s\t%s\t%s\t%s\t%s' "$k" "$m" "$(_short_ref "$inst")" "$(_short_ref "$avail")" "$st")"
+    case "$st" in outdated) rows_out+=("$line") ;; unknown) rows_unk+=("$line") ;; untracked) rows_unt+=("$line") ;; *) rows_cur+=("$line") ;; esac
+  done
+  [ -t 1 ] && printf "\r%*s\r" 60 ''
+
+  _orow() {
+    local kk mm ii aa ss c sym
+    IFS=$'\t' read -r kk mm ii aa ss <<<"$1"
+    case "$ss" in outdated) c="$YELLOW"; sym="↑ outdated" ;; unknown) c="$DIM"; sym="? unknown" ;; untracked) c="$DIM"; sym="· not tracked" ;; *) c="$GREEN"; sym="✓ current" ;; esac
+    printf "  %-30s %-9s %-22s %-22s ${c}%s${NC}\n" "${TOOL_NAME[$kk]:-$kk}" "$mm" "$ii" "$aa" "$sym"
+  }
+  if [ $(( ${#rows_out[@]} + ${#rows_unk[@]} )) -gt 0 ] || [ "$show_all" = true ]; then
+    printf "\n  ${DIM}%-30s %-9s %-22s %-22s %s${NC}\n" TOOL METHOD INSTALLED AVAILABLE STATUS
+    for line in "${rows_out[@]}" "${rows_unk[@]}"; do [ -n "$line" ] && _orow "$line"; done
+    if [ "$show_all" = true ]; then for line in "${rows_cur[@]}" "${rows_unt[@]}"; do [ -n "$line" ] && _orow "$line"; done; fi
+  fi
+  echo ""
+  echo -e "  ${YELLOW}↑ ${#rows_out[@]} outdated${NC}   ${GREEN}✓ ${#rows_cur[@]} current${NC}   ${DIM}? ${#rows_unk[@]} couldn't check · ${#rows_unt[@]} not version-tracked (binaries/scripts/containers)${NC}"
+  if [ "${#rows_out[@]}" -gt 0 ]; then
+    echo -e "  ${DIM}apt tools reflect your last 'apt update' (./${APP_CMD} maintenance update). Git/go tools compare against ${APP_CMD}.pins;"
+    echo -e "  run './${APP_CMD} pins update' to move the pins to newest upstream first, or add --latest to compare against upstream HEAD.${NC}"
+  fi
+  [ "${#rows_unk[@]}" -gt 0 ] && echo -e "  ${DIM}'unknown' usually means offline or the upstream couldn't be reached.${NC}"
+  return 0
+}
+
+# ═════════════════════════════════════════════════════════════════
+# UPDATE — bring outdated tools up to date, per install method
+#   apt   → one `apt-get install --only-upgrade` for all of them
+#   pipx  → `pipx upgrade` (PyPI) · reinstall at the pinned commit (git installs)
+#   git   → fetch + check out the pinned commit (upstream HEAD with --latest)
+#   go    → `go install` at the pinned version (latest with --latest)
+# Binaries, single scripts and containers aren't version-tracked, so they're
+# left alone. Every update is re-checked afterwards and the state file refreshed.
+# ═════════════════════════════════════════════════════════════════
+UPD_ROWS=()   # "key<TAB>method<TAB>installed<TAB>available"
+UPD_UNTRACKED=0; UPD_UNKNOWN=0; UPD_CURRENT=0
+
+# update_scan <keys…> — fills UPD_ROWS with the outdated ones (spinner on a TTY)
+update_scan() {
+  local k i=0 line st m inst avail frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+  UPD_ROWS=(); UPD_UNTRACKED=0; UPD_UNKNOWN=0; UPD_CURRENT=0
+  for k in "$@"; do
+    i=$((i + 1))
+    [ -t 1 ] && printf "\r${CYAN}%s${NC} [%d/%d] %-32.32s" "${frames:$((i % ${#frames})):1}" "$i" "$#" "${TOOL_NAME[$k]}"
+    line="$(outdated_check "$k")" || continue
+    IFS=$'\t' read -r st m inst avail <<<"$line"
+    case "$st" in
+      outdated)  UPD_ROWS+=("$(printf '%s\t%s\t%s\t%s' "$k" "$m" "$inst" "$avail")") ;;
+      untracked) UPD_UNTRACKED=$((UPD_UNTRACKED + 1)) ;;
+      unknown)   UPD_UNKNOWN=$((UPD_UNKNOWN + 1)) ;;
+      *)         UPD_CURRENT=$((UPD_CURRENT + 1)) ;;
+    esac
+  done
+  [ -t 1 ] && printf "\r%*s\r" 60 ''
+  return 0
+}
+
+# Update one non-apt tool. Returns non-zero when it couldn't even try.
+update_tool() {
+  local key="$1" name="${TOOL_NAME[$1]}" out m r target url avail src p v mod
+  out="$(state_probe "$key")" || { warn "$name isn't installed."; return 1; }
+  IFS=$'\t' read -r m r target <<<"$out"
+  pins_load
+  case "$m" in
+    pipx)
+      _pipx_load; src="${_PIPX_SRC[$(_pipx_norm "$target")]:--}"
+      if [[ "$src" == git+* ]]; then
+        url="${src#git+}"; [[ "$url" =~ ^(.+)@[0-9a-f]{7,40}$ ]] && url="${BASH_REMATCH[1]}"
+        dry_or_run "Updating $name (pipx, reinstall from git)" pipx install --force "$(rf_git_spec "$url")"
+      else
+        dry_or_run "Updating $name (pipx upgrade)" pipx upgrade "$target"
+      fi ;;
+    git)
+      url="$(git -C "$target" remote get-url origin 2>/dev/null)"
+      if [ -n "$(git -C "$target" status --porcelain 2>/dev/null)" ]; then
+        warn "$name: local changes in $target — not touching it. Commit/stash them, then re-run."; return 1
+      fi
+      if [ "$PIN_MODE" != latest ] && [ -n "${PIN_GIT[$(_pin_norm "$url")]:-}" ]; then avail="${PIN_GIT[$(_pin_norm "$url")]}"
+      else avail="$(_git_upstream "$url")"; fi
+      [ -n "$avail" ] || { warn "$name: couldn't resolve the target commit (offline?)."; return 1; }
+      dry_or_run "Fetching $name @ ${avail:0:8}" git -C "$target" fetch --quiet origin "$avail" || return 1
+      dry_or_run "Checking out $name @ ${avail:0:8}" git -C "$target" checkout --quiet --detach "$avail" || return 1
+      if [ -x "$target/.venv/bin/pip" ] && [ -f "$target/requirements.txt" ]; then
+        dry_or_run "Refreshing $name requirements" "$target/.venv/bin/pip" install -q -r "$target/requirements.txt"
+      fi ;;
+    go)
+      IFS=$'\t' read -r p v mod <<<"$(_go_info "$target")"
+      [ "$p" != "-" ] || { warn "$name: can't read its Go module info."; return 1; }
+      check_tool go golang-go
+      dry_or_run "Updating $name (go install)" go install "$(rf_go_spec "$p")" ;;
+    *) info "$name isn't version-tracked — skipping."; return 1 ;;
+  esac
+}
+
+# update_apply <keys…> — update the given outdated tools and report what landed.
+update_apply() {
+  local k out m r target apt_keys=() apt_pkgs=() other=() ok=() bad=() line st
+  for k in "$@"; do
+    out="$(state_probe "$k")" || continue
+    IFS=$'\t' read -r m r target <<<"$out"
+    if [ "$m" = apt ]; then apt_keys+=("$k"); apt_pkgs+=("$target"); else other+=("$k"); fi
+  done
+  if [ "${#apt_pkgs[@]}" -gt 0 ]; then
+    ensure_sudo
+    step "Upgrading ${#apt_pkgs[@]} apt package(s)"
+    dry_or_run "apt upgrade: ${apt_pkgs[*]}" sudo apt-get install --only-upgrade -y -qq "${apt_pkgs[@]}"
+  fi
+  for k in "${other[@]}"; do
+    step "Updating ${TOOL_NAME[$k]}"
+    update_tool "$k"
+  done
+  pipx_cache_clear
+  for k in "${apt_keys[@]}" "${other[@]}"; do
+    [ -n "$k" ] || continue
+    if [ "$DRY_RUN" = true ]; then ok+=("${TOOL_NAME[$k]}"); continue; fi
+    line="$(outdated_check "$k")"; st="${line%%$'\t'*}"
+    if [ "$st" = current ]; then ok+=("${TOOL_NAME[$k]}"); state_record "$k"; else bad+=("${TOOL_NAME[$k]}"); fi
+  done
+  echo ""
+  echo -e "${CYAN}────────────────────────────────────────────────────${NC}"
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${CYAN}Dry-run summary${NC}  ${DIM}(nothing was changed)${NC}\n  ${GREEN}▸ Would update:${NC} ${#ok[@]}"
+  else
+    echo -e "${CYAN}Update summary${NC}\n  ${GREEN}✓ Updated:${NC} ${#ok[@]}\n  ${RED}✗ Still outdated / failed:${NC} ${#bad[@]}"
+    for k in "${bad[@]}"; do echo -e "      ${RED}•${NC} $k"; done
+    [ "${#bad[@]}" -gt 0 ] && echo -e "  ${DIM}Scroll up for the captured output; re-running retries only what's left. Check the log path below.${NC}"
+  fi
+  echo -e "${CYAN}────────────────────────────────────────────────────${NC}"
+  SCAN_DIRTY=1
+  [ "${#bad[@]}" -eq 0 ]
+}
+
+_update_resolve_keys() {  # targets… → UPD_KEYS (installed/tracked tools only)
+  UPD_KEYS=()
+  local t k cat
+  if [ $# -eq 0 ]; then
+    for cat in "${CATEGORY_KEYS[@]}"; do for k in ${CATEGORY_TOOLS[$cat]}; do [ -n "${ST_METHOD[$k]:-}" ] && UPD_KEYS+=("$k"); done; done
+    return 0
+  fi
+  for t in "$@"; do
+    if [ -n "${CATEGORY_TOOLS[$t]:-}" ]; then
+      for k in ${CATEGORY_TOOLS[$t]}; do [ -n "${ST_METHOD[$k]:-}" ] && UPD_KEYS+=("$k"); done
+    elif k="$(resolve_tool_key "$t")"; then
+      [ -n "${ST_METHOD[$k]:-}" ] && UPD_KEYS+=("$k") || warn "${TOOL_NAME[$k]} isn't installed — skipping."
+    else error "Unknown category or tool: $t"; return 1; fi
+  done
+  return 0
+}
+
+_update_summary_line() {
+  echo -e "  ${DIM}${UPD_CURRENT} already current · ${UPD_UNKNOWN} couldn't be checked · ${UPD_UNTRACKED} not version-tracked (binaries/scripts/containers)${NC}"
+}
+
+cmd_update() {
+  local targets=() refresh=true a r k m inst avail rc=0 reply
+  for a in "$@"; do case "$a" in --no-refresh) refresh=false ;; --all|-a) ;; *) targets+=("$a") ;; esac; done
+  banner
+  state_sync; state_load
+  _update_resolve_keys "${targets[@]}" || return 1
+  [ "${#UPD_KEYS[@]}" -gt 0 ] || { warn "No installed tools to update."; return 0; }
+  if [ "$refresh" = true ]; then
+    for k in "${UPD_KEYS[@]}"; do [ "${ST_METHOD[$k]}" = apt ] && { step "Refreshing apt package lists (skip with --no-refresh)"; sys_apt_update; break; }; done
+  fi
+  step "Checking ${#UPD_KEYS[@]} tool(s) — mode: $([ "$PIN_MODE" = latest ] && echo 'latest upstream' || echo 'pinned versions (redforge.pins)')"
+  update_scan "${UPD_KEYS[@]}"
+  if [ "${#UPD_ROWS[@]}" -eq 0 ]; then info "Everything is up to date."; _update_summary_line; return 0; fi
+
+  echo -e "\n  ${BOLD}${#UPD_ROWS[@]} tool(s) to update${NC}\n"
+  for r in "${UPD_ROWS[@]}"; do
+    IFS=$'\t' read -r k m inst avail <<<"$r"
+    printf "  ${YELLOW}↑${NC} %-30s %-7s %-20s → %s\n" "${TOOL_NAME[$k]}" "$m" "$(_short_ref "$inst")" "$(_short_ref "$avail")"
+  done
+  echo ""; _update_summary_line; echo ""
+  if [ "$DRY_RUN" != true ] && [ "$ASSUME_YES" != true ]; then
+    if [ -t 0 ]; then
+      read -rp "$(echo -e "${CYAN}?${NC} Update these ${#UPD_ROWS[@]} tool(s) now? [Y/n]: ")" reply
+      [[ "$reply" =~ ^[Nn]$ ]] && { warn "Cancelled."; return 0; }
+    else
+      warn "Not a terminal — re-run with --yes to apply these updates."; return 1
+    fi
+  fi
+  local keys=(); for r in "${UPD_ROWS[@]}"; do keys+=("${r%%$'\t'*}"); done
+  update_apply "${keys[@]}" || rc=1
+  pins_report_unverified
+  [ -n "$RF_LOG" ] && info "Full log: $RF_LOG"
+  return $rc
+}
+
+# Menu version: scan, then a checklist (everything ticked) to choose what to update.
+update_menu_ui() {
+  local k i r m inst avail picks=() rc
+  clear 2>/dev/null || true; banner
+  state_sync; state_load
+  _update_resolve_keys || return 0
+  step "Refreshing apt package lists"; sys_apt_update
+  step "Checking ${#UPD_KEYS[@]} tool(s)"
+  update_scan "${UPD_KEYS[@]}"
+  if [ "${#UPD_ROWS[@]}" -eq 0 ]; then info "Everything is up to date."; _update_summary_line; pauseenter; return 0; fi
+  ui_reset
+  UI_TITLE="${#UPD_ROWS[@]} tool(s) can be updated"
+  for r in "${UPD_ROWS[@]}"; do
+    IFS=$'\t' read -r k m inst avail <<<"$r"
+    ui_item "${TOOL_NAME[$k]}" "$k" "${m}: $(_short_ref "$inst") → $(_short_ref "$avail")" "→ $(_short_ref "$avail")" "$YELLOW" 1 0
+  done
+  UI_MODE=multi
+  UI_HINT="↑↓ move · space tick · a all · n none · enter update ticked · esc cancel"
+  ui_run
+  [ "$UI_RET" = enter ] || return 0
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && picks+=("${UI_VAL[$i]}"); done
+  [ "${#picks[@]}" -gt 0 ] || { info "Nothing ticked."; pauseenter; return 0; }
+  clear 2>/dev/null || true
+  update_apply "${picks[@]}"
+  [ -n "$RF_LOG" ] && info "Full log: $RF_LOG"
+  pauseenter
+}
+
+# ═════════════════════════════════════════════════════════════════
+# MY TOOLSET — saved list, editable without touching the script
+# ═════════════════════════════════════════════════════════════════
+resolve_tool_key() {
+  local q="${1,,}" k
+  for k in "${!TOOL_NAME[@]}"; do
+    if [ "${k,,}" = "$q" ] || [ "${TOOL_NAME[$k],,}" = "$q" ]; then echo "$k"; return 0; fi
+  done
+  return 1
+}
+
+# Overlay the saved list (if any) on the built-in default.
+load_my_toolset() {
+  MY_TOOLSET="$DEFAULT_MY_TOOLSET"; TOOLSET_CUSTOM=false
+  [ -r "$TOOLSET_FILE" ] || return 0
+  local line tok list=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    for tok in $line; do
+      [ -n "${TOOL_NAME[$tok]:-}" ] && list+="$tok "
+    done
+  done < "$TOOLSET_FILE"
+  MY_TOOLSET="${list% }"; TOOLSET_CUSTOM=true
+}
+
+save_my_toolset() {  # keys...
+  [ "$DRY_RUN" = true ] && { info "[dry-run] would save ${#} tool(s) to $TOOLSET_FILE"; return 0; }
+  mkdir -p "$STATE_DIR" || return 1
+  local k
+  {
+    echo "# $APP_NAME — my toolset. One tool key per line; installed first by newvm / my-toolset."
+    echo "# Edit with: ./${APP_CMD} my-toolset edit   (or add / remove / reset)"
+    for k in "$@"; do printf '%s   # %s\n' "$k" "${TOOL_NAME[$k]:-?}"; done
+  } > "$TOOLSET_FILE"
+  MY_TOOLSET="$*"; TOOLSET_CUSTOM=true
+}
+
+toolset_installed_count() {
+  local k n=0
+  for k in $MY_TOOLSET; do [ "${TOOL_STATE[$k]:-0}" = 1 ] && n=$((n + 1)); done
+  echo "$n"
+}
+
+# Plain (non-TTY) toolset subcommands: list | add | remove | reset | edit | extras | install
+cmd_my_toolset() {
+  local sub="${1:-}" a k x cur=() new=() found
+  case "$sub" in
+    list|--list|-l) sys_my_toolset_list ;;
+    "") banner; report_begin; sys_my_toolset; run_report ;;
+    add|remove|rm)
+      shift
+      [ $# -gt 0 ] || { error "Usage: ./${APP_CMD} my-toolset $sub <tool> [tool…]"; return 1; }
+      read -ra cur <<<"$MY_TOOLSET"; new=("${cur[@]}")
+      for a in "$@"; do
+        k="$(resolve_tool_key "$a")" || { warn "Unknown tool: $a (see './${APP_CMD} search $a')"; continue; }
+        found=false; for x in "${new[@]}"; do [ "$x" = "$k" ] && found=true; done
+        if [ "$sub" = add ]; then
+          [ "$found" = true ] && info "${TOOL_NAME[$k]} is already in your toolset." || { new+=("$k"); info "Added ${TOOL_NAME[$k]}."; }
+        else
+          if [ "$found" = true ]; then
+            local tmp=(); for x in "${new[@]}"; do [ "$x" = "$k" ] || tmp+=("$x"); done; new=("${tmp[@]}"); info "Removed ${TOOL_NAME[$k]}."
+          else info "${TOOL_NAME[$k]} isn't in your toolset."; fi
+        fi
+      done
+      save_my_toolset "${new[@]}"
+      info "Toolset now has ${#new[@]} tool(s). Install with: ./${APP_CMD} my-toolset" ;;
+    reset)
+      rm -f "$TOOLSET_FILE"; load_my_toolset
+      info "Toolset reset to the built-in default ($(wc -w <<<"$MY_TOOLSET") tools)." ;;
+    edit)
+      if ui_interactive; then toolset_edit_ui
+      else error "Editing needs an interactive terminal. Use: ./${APP_CMD} my-toolset add|remove <tool>"; return 1; fi ;;
+    extras)
+      if ui_interactive; then toolset_extras_ui
+      else error "The engagement picker needs an interactive terminal."; return 1; fi ;;
+    *) error "Usage: ./${APP_CMD} my-toolset [list|edit|add <tool>|remove <tool>|reset|extras]"; return 1 ;;
+  esac
+}
+
+# ═════════════════════════════════════════════════════════════════
+# INTERACTIVE UI — arrow keys, space to tick, enter to run
+# Falls back to the numbered menus when there is no TTY (pipes, cron,
+# CI) or when --plain / NO_TUI is set.
+# ═════════════════════════════════════════════════════════════════
+PLAIN_UI=false
+ui_interactive() { [ "$PLAIN_UI" != true ] && [ -z "${NO_TUI:-}" ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; }
+
+UI_KIND=(); UI_LBL=(); UI_VAL=(); UI_DESC=(); UI_RP=(); UI_RC=(); UI_SEL=(); UI_NOALL=()
+UI_N=0; UI_CUR=0; UI_TOP=0; UI_START=""; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""
+UI_RET=cancel; UI_PICK=-1; UI_ACTIVE=""; KEY=""; TS_COUNT=0; TOOLSET_CUSTOM=false
+
+ui_reset() { UI_KIND=(); UI_LBL=(); UI_VAL=(); UI_DESC=(); UI_RP=(); UI_RC=(); UI_SEL=(); UI_NOALL=(); UI_N=0; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""; }
+ui_head() { UI_KIND+=(h); UI_LBL+=("$1"); UI_VAL+=(""); UI_DESC+=(""); UI_RP+=(""); UI_RC+=(""); UI_SEL+=(0); UI_NOALL+=(0); UI_N=$((UI_N + 1)); }
+# ui_item <label> <value> [description] [right-text] [right-color] [selected 0/1] [exclude-from-select-all 0/1]
+ui_item() { UI_KIND+=(i); UI_LBL+=("$1"); UI_VAL+=("$2"); UI_DESC+=("${3:-}"); UI_RP+=("${4:-}"); UI_RC+=("${5:-}"); UI_SEL+=("${6:-0}"); UI_NOALL+=("${7:-0}"); UI_N=$((UI_N + 1)); }
+
+ui_enter() {
+  [ -n "$UI_ACTIVE" ] && return 0
+  UI_ACTIVE=1; disable_mouse
+  printf '\033[?1049h\033[?25l'
+}
+ui_leave() {
+  [ -n "$UI_ACTIVE" ] || return 0
+  UI_ACTIVE=""
+  printf '\033[?25h\033[?1049l'
+}
+
+# Read one key → KEY (up/down/left/right/home/end/pgup/pgdn/enter/space/esc/bs/eof/none or the character)
+ui_key() {
+  local k r t
+  KEY=none
+  IFS= read -rsn1 k || { KEY=eof; return 0; }
+  if [ "$k" = $'\e' ]; then
+    if IFS= read -rsn1 -t 0.05 r; then
+      if [ "$r" = "[" ] || [ "$r" = "O" ]; then
+        IFS= read -rsn1 -t 0.05 r || r=""
+        case "$r" in
+          A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; H) KEY=home ;; F) KEY=end ;;
+          [0-9]) IFS= read -rsn1 -t 0.05 t || t=""
+                 case "$r" in 5) KEY=pgup ;; 6) KEY=pgdn ;; 1|7) KEY=home ;; 4|8) KEY=end ;; esac ;;
+        esac
+      fi
+    else KEY=esc; fi
+  else
+    case "$k" in
+      '') KEY=enter ;; ' ') KEY=space ;; $'\x7f'|$'\b') KEY=bs ;; $'\x03'|$'\x04') KEY=eof ;; *) KEY="$k" ;;
+    esac
+  fi
+}
+
+# Move the cursor to the next/previous selectable row. ui_step <dir> <wrap 0|1>
+ui_step() {
+  local dir=$1 wrap=$2 j=$UI_CUR
+  while :; do
+    j=$((j + dir))
+    if [ "$j" -lt 0 ] || [ "$j" -ge "$UI_N" ]; then
+      [ "$wrap" = 1 ] || return 1
+      j=$(( (j + UI_N) % UI_N ))
+    fi
+    [ "${UI_KIND[$j]}" = i ] && { UI_CUR=$j; return 0; }
+    [ "$j" -eq "$UI_CUR" ] && return 1
+  done
+}
+
+ui_draw() {
+  local W R hdr="" hdr_n=0 rows i end out="" lbl rp box mark lw line desc dl sel=0
+  W="$(tput cols 2>/dev/null || echo 80)"; R="$(tput lines 2>/dev/null || echo 24)"
+  [ "$W" -gt 110 ] && W=110
+  if [ -n "$UI_HDRFN" ]; then hdr="$($UI_HDRFN)"; hdr_n="$(printf '%s\n' "$hdr" | wc -l)"; fi
+  rows=$(( R - hdr_n - 8 )); [ "$rows" -lt 4 ] && rows=4
+  [ "$UI_N" -lt "$rows" ] && rows=$UI_N
+  # keep the cursor inside the viewport (pull its section header into view too)
+  [ "$UI_CUR" -lt "$UI_TOP" ] && UI_TOP=$UI_CUR
+  [ "$UI_CUR" -ge $((UI_TOP + rows)) ] && UI_TOP=$((UI_CUR - rows + 1))
+  while [ "$UI_TOP" -gt 0 ] && [ "$UI_TOP" -eq "$UI_CUR" ] && [ "${UI_KIND[$((UI_TOP - 1))]}" != i ]; do UI_TOP=$((UI_TOP - 1)); done
+  [ -n "$hdr" ] && out+="${hdr}"$'\n'
+  [ -n "$UI_TITLE" ] && out+="  ${BOLD}${UI_TITLE}${NC}"$'\n'
+  out+=$'\n'
+  end=$((UI_TOP + rows)); [ "$end" -gt "$UI_N" ] && end=$UI_N
+  for ((i = UI_TOP; i < end; i++)); do
+    case "${UI_KIND[$i]}" in
+      h) out+="  ${CYAN}${BOLD}${UI_LBL[$i]}${NC}"$'\n' ;;
+      *)
+        box=""
+        if [ "$UI_MODE" = multi ]; then [ "${UI_SEL[$i]}" = 1 ] && box="${GREEN}[✔]${NC} " || box="${DIM}[ ]${NC} "; fi
+        rp="${UI_RP[$i]}"
+        lw=$(( W - 10 - 18 )); [ "$UI_MODE" = multi ] && lw=$((lw - 4)); [ "$lw" -lt 12 ] && lw=12
+        lbl="${UI_LBL[$i]:0:$lw}"
+        printf -v lbl '%-*s' "$lw" "$lbl"
+        if [ "$i" -eq "$UI_CUR" ]; then mark="${BRAND}${BOLD}❯${NC} "; lbl="${BRAND}${BOLD}${lbl}${NC}"; else mark="  "; fi
+        out+="  ${mark}${box}${lbl} ${UI_RC[$i]}${rp:0:18}${NC}"$'\n' ;;
+    esac
+  done
+  for ((i = end - UI_TOP; i < rows; i++)); do out+=$'\n'; done
+  if [ "$UI_N" -gt "$rows" ]; then
+    out+="  ${DIM}$(printf '─%.0s' $(seq 1 $((W - 18)))) $((UI_CUR + 1))/${UI_N}${NC}"$'\n'
+  else out+="  ${DIM}$(printf '─%.0s' $(seq 1 $((W - 4))))${NC}"$'\n'; fi
+  desc="${UI_DESC[$UI_CUR]:-}"
+  dl="$(printf '%s' "$desc" | fold -s -w $((W - 6)) | head -2)"
+  out+="  ${DIM}$(printf '%s\n' "$dl" | sed -n 1p)${NC}"$'\n'
+  out+="  ${DIM}$(printf '%s\n' "$dl" | sed -n 2p)${NC}"$'\n'
+  if [ "$UI_MODE" = multi ]; then
+    for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && sel=$((sel + 1)); done
+    out+="  ${YELLOW}${sel} selected${NC}  ${DIM}${UI_HINT}${NC}"
+  else out+="  ${DIM}${UI_HINT}${NC}"; fi
+  printf '\033[H'
+  while IFS= read -r line; do printf '%s\033[K\n' "$line"; done <<<"$out"
+  printf '\033[J'
+}
+
+# Run the menu already built with ui_reset/ui_head/ui_item. Sets UI_RET:
+#   enter (UI_PICK = row) · key (an extra key from UI_KEYS was pressed, UI_PICK = row) · cancel · eof
+ui_run() {
+  local i first=-1 h
+  UI_RET=cancel; UI_PICK=-1
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_KIND[$i]}" = i ] && { first=$i; break; }; done
+  [ "$first" -ge 0 ] || return 1
+  UI_CUR=$first; UI_TOP=0
+  if [ -n "$UI_START" ] && [ "$UI_START" -lt "$UI_N" ] 2>/dev/null && [ "${UI_KIND[$UI_START]}" = i ]; then UI_CUR=$UI_START; fi
+  UI_START=""
+  ui_enter
+  while :; do
+    ui_draw
+    ui_key
+    case "$KEY" in
+      up) ui_step -1 1 ;;
+      down) ui_step 1 1 ;;
+      pgup) for h in 1 2 3 4 5 6 7 8; do ui_step -1 0 || break; done ;;
+      pgdn) for h in 1 2 3 4 5 6 7 8; do ui_step 1 0 || break; done ;;
+      home) UI_CUR=$first; UI_TOP=0 ;;
+      end) UI_CUR=$first; while ui_step 1 0; do :; done ;;
+      enter) UI_RET=enter; UI_PICK=$UI_CUR; break ;;
+      eof) UI_RET=eof; break ;;
+      esc) UI_RET=cancel; break ;;
+      space) if [ "$UI_MODE" = multi ]; then [ "${UI_SEL[$UI_CUR]}" = 1 ] && UI_SEL[$UI_CUR]=0 || UI_SEL[$UI_CUR]=1; ui_step 1 0 || true; fi ;;
+      none|left|right|bs) ;;
+      *)
+        # 1) an extra key the caller wants back  2) multi-select helpers  3) vi keys / q
+        if [ -n "$UI_KEYS" ] && [[ "$UI_KEYS" == *"$KEY"* ]]; then UI_RET=key; UI_PICK=$UI_CUR; break; fi
+        case "$KEY" in
+          a|A) [ "$UI_MODE" = multi ] && for ((i = 0; i < UI_N; i++)); do [ "${UI_KIND[$i]}" = i ] && [ "${UI_NOALL[$i]}" != 1 ] && UI_SEL[$i]=1; done ;;
+          n|N) [ "$UI_MODE" = multi ] && for ((i = 0; i < UI_N; i++)); do UI_SEL[$i]=0; done ;;
+          k) ui_step -1 1 ;;
+          j) ui_step 1 1 ;;
+          q|Q) UI_RET=cancel; break ;;
+        esac ;;
+    esac
+  done
+  ui_leave
+  return 0
+}
+
+ui_badge() {  # sets RP / RC for a tool key
+  case "$(tool_state_code "$1")" in
+    installed) RP="✓ installed"; RC="$GREEN" ;;
+    missing)   RP="○ not installed"; RC="$DIM" ;;
+    na)        RP="n/a"; RC="$DIM" ;;
+    *)         RP="action"; RC="$DIM" ;;
+  esac
+}
+
+ui_header_main() {
+  local dr="" d p
+  [ "$DRY_RUN" = true ] && dr="  ${YELLOW}● DRY RUN${NC}"
+  [ "$ENGINE_DOCKER" = "not installed" ] && d="${RED}✘${NC}" || d="${GREEN}✔${NC}"
+  [ "$ENGINE_PODMAN" = "not installed" ] && p="${RED}✘${NC}" || p="${GREEN}✔${NC}"
+  echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}${dr}"
+  echo -e "  ${DIM}$(distro_check_label) · $(virt_label)${NC}"
+  echo -e "  ${DIM}tools${NC} ${SCAN_INST}/${SCAN_TOTAL} ${GREEN}$(progress_bar "$SCAN_INST" "$SCAN_TOTAL" 18)${NC}  ${DIM}docker${NC} ${d}  ${DIM}podman${NC} ${p}  ${DIM}toolset${NC} $(toolset_installed_count)/$(wc -w <<<"$MY_TOOLSET")"
+}
+
+# Install a list of tool keys with one summary at the end (normal screen).
+ui_install_keys() {
+  [ $# -gt 0 ] || return 0
+  clear 2>/dev/null || true
+  _SUMMARY_ACTIVE=1; summary_reset
+  local k
+  for k in "$@"; do install_tool "$k"; done
+  print_summary
+  _SUMMARY_ACTIVE=""
+  SCAN_DIRTY=1
+}
+
+# ── category screen: tick several tools, enter installs them ──
+category_menu_ui() {
+  local cat="$1" keys k i ci picks start=""
+  while true; do
+    scan_tool_counts
+    read -ra keys <<<"${CATEGORY_TOOLS[$cat]}"
+    ci=0; for k in "${keys[@]}"; do [ "${TOOL_STATE[$k]:-0}" = 1 ] && ci=$((ci + 1)); done
+    ui_reset
+    UI_TITLE="${CATEGORY_LABEL[$cat]}  ·  ${ci}/${#keys[@]} installed"
+    for k in "${keys[@]}"; do
+      ui_badge "$k"
+      ui_item "${TOOL_NAME[$k]}" "$k" "${TOOL_DESC[$k]}" "$RP" "$RC" 0 "$([ "${TOOL_STATE[$k]:-0}" = 1 ] && echo 1 || echo 0)"
+    done
+    UI_MODE=multi; UI_KEYS="u"; UI_START="$start"
+    UI_HINT="↑↓ move · space tick · a all missing · n none · enter install · u uninstall · esc back"
+    ui_run
+    case "$UI_RET" in
+      cancel|eof) return ;;
+      key)
+        start="$UI_PICK"
+        clear 2>/dev/null || true
+        uninstall_tool "${UI_VAL[$UI_PICK]}"; SCAN_DIRTY=1; pauseenter ;;
+      enter)
+        start="$UI_PICK"; picks=()
+        for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && picks+=("${UI_VAL[$i]}"); done
+        [ "${#picks[@]}" -gt 0 ] || picks=("${UI_VAL[$UI_PICK]}")
+        ui_install_keys "${picks[@]}"; pauseenter ;;
+    esac
+  done
+}
+
+# ── my toolset ──
+toolset_menu_ui() {
+  local n inst start="" src
+  while true; do
+    scan_tool_counts
+    n="$(wc -w <<<"$MY_TOOLSET")"; inst="$(toolset_installed_count)"
+    $TOOLSET_CUSTOM && src="saved in ${TOOLSET_FILE/#$HOME/~}" || src="built-in default list (edit it to save your own)"
+    ui_reset
+    UI_TITLE="My toolset  ·  ${n} tools  ·  ${src}"
+    ui_item "Install my toolset" install "Installs the ${n} tools in your toolset (${inst} already installed). This is your baseline for every new machine." "${inst}/${n}" "$GREEN"
+    ui_item "Engagement install: toolset + extras" extras "Installs your main toolset FIRST, then lets you tick any extra tools for this engagement. Extras are one-off unless you choose to add them to your toolset." "" ""
+    ui_item "Modify my toolset" edit "Tick or untick any tool in the whole catalog and save the list. Used by newvm and 'Install my toolset'." "" ""
+    ui_item "Show my toolset" show "List every tool in your toolset with its install status." "" ""
+    ui_item "Reset to default" reset "Delete your saved list and go back to the built-in default toolset." "" ""
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter select · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"
+    case "${UI_VAL[$UI_PICK]}" in
+      install) clear 2>/dev/null || true; banner; report_begin; sys_my_toolset; run_report; SCAN_DIRTY=1; pauseenter ;;
+      extras)  toolset_extras_ui ;;
+      edit)    toolset_edit_ui ;;
+      show)    clear 2>/dev/null || true; sys_my_toolset_list; pauseenter ;;
+      reset)
+        clear 2>/dev/null || true
+        read -rp "$(echo -e "${CYAN}?${NC} Reset your toolset to the built-in default? [y/N]: ")" c
+        [[ "$c" =~ ^[Yy]$ ]] && cmd_my_toolset reset
+        pauseenter ;;
+      back) return 0 ;;
+    esac
+  done
+}
+
+# Checklist over the whole catalog, grouped by category.
+# toolset_checklist <mode: edit|extras> — extras hides tools already in the toolset or installed.
+toolset_checklist() {
+  local mode="$1" cat k sel n=0 in_set
+  ui_reset
+  for cat in "${CATEGORY_KEYS[@]}"; do
+    local rows=()
+    for k in ${CATEGORY_TOOLS[$cat]}; do
+      [ -n "${TOOL_CHECK[$k]:-}" ] || continue
+      [ "$k" = vm_guest_tools ] && continue
+      in_set=0; [[ " $MY_TOOLSET " == *" $k "* ]] && in_set=1
+      if [ "$mode" = extras ]; then
+        { [ "$in_set" = 1 ] || [ "${TOOL_STATE[$k]:-0}" = 1 ]; } && continue
+      fi
+      rows+=("$k:$in_set")
+    done
+    [ "${#rows[@]}" -gt 0 ] || continue
+    ui_head "${CATEGORY_LABEL[$cat]}"
+    for k in "${rows[@]}"; do
+      local kk="${k%%:*}"; sel=0
+      [ "$mode" = edit ] && sel="${k##*:}"
+      ui_badge "$kk"
+      ui_item "${TOOL_NAME[$kk]}" "$kk" "${TOOL_DESC[$kk]}" "$RP" "$RC" "$sel" 0
+      n=$((n + 1))
+    done
+  done
+  UI_MODE=multi; TS_COUNT=$n
+}
+
+toolset_edit_ui() {
+  local i k new=() old added=() removed=() c
+  scan_tool_counts
+  toolset_checklist edit
+  UI_TITLE="Modify my toolset — tick what belongs on every new machine"
+  UI_HINT="↑↓ move · space tick · a all · n none · enter save · esc cancel"
+  ui_run
+  [ "$UI_RET" = enter ] || { info "Toolset unchanged."; return 0; }
+  # keep the existing order, then append new picks in catalog order
+  for k in $MY_TOOLSET; do
+    for ((i = 0; i < UI_N; i++)); do [ "${UI_KIND[$i]}" = i ] && [ "${UI_VAL[$i]}" = "$k" ] && [ "${UI_SEL[$i]}" = 1 ] && new+=("$k"); done
+  done
+  for ((i = 0; i < UI_N; i++)); do
+    [ "${UI_KIND[$i]}" = i ] && [ "${UI_SEL[$i]}" = 1 ] || continue
+    k="${UI_VAL[$i]}"; [[ " ${new[*]} " == *" $k "* ]] || { new+=("$k"); added+=("$k"); }
+  done
+  for k in $MY_TOOLSET; do [[ " ${new[*]} " == *" $k "* ]] || removed+=("$k"); done
+  clear 2>/dev/null || true
+  save_my_toolset "${new[@]}"
+  info "Saved ${#new[@]} tool(s) to ${TOOLSET_FILE/#$HOME/~}  (+${#added[@]} added, −${#removed[@]} removed)"
+  local missing=(); for k in "${added[@]}"; do [ "${TOOL_STATE[$k]:-0}" = 1 ] || missing+=("$k"); done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Install the ${#missing[@]} newly added tool(s) now? [Y/n]: ")" c
+    [[ "$c" =~ ^[Nn]$ ]] || ui_install_keys "${missing[@]}"
+  fi
+  pauseenter
+}
+
+# Engagement flow: main toolset first, then a one-off picker for extras.
+toolset_extras_ui() {
+  local i k picks=() n c
+  clear 2>/dev/null || true
+  banner
+  step "Step 1/2 — installing your main toolset first ($(wc -w <<<"$MY_TOOLSET") tools)"
+  report_begin; sys_my_toolset; run_report
+  SCAN_DIRTY=1; scan_tool_counts
+  toolset_checklist extras; n=$TS_COUNT
+  if [ "$n" -eq 0 ]; then info "Everything in the catalog is already installed or in your toolset."; pauseenter; return 0; fi
+  echo ""
+  step "Step 2/2 — pick any extra tools for this engagement"
+  sleep 1
+  UI_TITLE="Extra tools for this engagement — ${n} not installed yet"
+  UI_HINT="↑↓ move · space tick · a all · n none · enter install ticked · esc skip"
+  ui_run
+  if [ "$UI_RET" != enter ]; then info "No extras selected."; pauseenter; return 0; fi
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_KIND[$i]}" = i ] && [ "${UI_SEL[$i]}" = 1 ] && picks+=("${UI_VAL[$i]}"); done
+  [ "${#picks[@]}" -gt 0 ] || { info "No extras selected."; pauseenter; return 0; }
+  ui_install_keys "${picks[@]}"
+  read -rp "$(echo -e "${CYAN}?${NC} Also add these ${#picks[@]} tool(s) to your saved toolset? [y/N]: ")" c
+  if [[ "$c" =~ ^[Yy]$ ]]; then save_my_toolset $MY_TOOLSET "${picks[@]}"; info "Toolset now has $(wc -w <<<"$MY_TOOLSET") tools."; fi
+  pauseenter
+}
+
+# ── system & maintenance (arrow-key version of the old numbered menu) ──
+system_menu_ui() {
+  local start=""
+  while true; do
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="System & maintenance"
+    ui_head "SETUP"
+    ui_item "Fix missing (full parity)" fix "The full fix-missing bundle: system fixes, dev packages and core tools." "" ""
+    ui_item "$GUEST_LABEL" guest "Guest additions for your hypervisor on a VM; drivers, firmware and microcode on bare metal." "" ""
+    ui_item "Docker / Podman setup" container "Install a container engine and compose." "" ""
+    ui_item "Identity (new user + hostname)" identity "Replace the default kali/parrot user and set a hostname." "" ""
+    ui_item "Fastest-mirror speedtest" mirror "Ping and speed-test Kali mirrors, then rewrite your apt sources on confirm." "" ""
+    ui_item "Enable root login (opt-in)" root "Interactive and gated; only for disposable lab VMs." "" ""
+    ui_head "APT"
+    ui_item "apt update" a_update "Refresh package lists." "" ""
+    ui_item "apt upgrade" a_upgrade "Upgrade installed packages." "" ""
+    ui_item "apt autoremove" a_autoremove "Remove packages nothing needs any more." "" ""
+    ui_item "apt --fix-broken install" a_fixbroken "Repair interrupted or broken installs." "" ""
+    ui_item "All of the above" a_all "update, upgrade, autoremove, then fix-broken." "" ""
+    ui_head "FIXES"
+    ui_item "Upgrade (sources + headers + upgrade + guest additions)" f_upgrade "Full system upgrade with the fixes this script applies." "" ""
+    ui_item "Reconfigure timezone" f_tz "" "" ""
+    ui_item "Reconfigure keyboard" f_kb "" "" ""
+    ui_item "Lin/WinPEAS → /opt" f_peas "Copy linPEAS/winPEAS into /opt." "" ""
+    ui_item "Broken-XFCE fix" f_xfce "" "" ""
+    ui_item "Kali signing key" f_key "Refresh the Kali archive signing key." "" ""
+    ui_item "Install VS Code" f_code "Adds the Microsoft apt repo and installs code." "" ""
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter run · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; clear 2>/dev/null || true
+    case "${UI_VAL[$UI_PICK]}" in
+      fix)        SCAN_DIRTY=1; report_begin; sys_fix_missing; run_report; pauseenter ;;
+      guest)      SCAN_DIRTY=1; sys_vm_guest_tools; pauseenter ;;
+      container)  sys_install_container_engine; pauseenter ;;
+      identity)   identity_menu ;;
+      mirror)     sys_mirror_speedtest; pauseenter ;;
+      root)       SCAN_DIRTY=1; sys_enable_root_login; pauseenter ;;
+      a_update)   sys_apt_update; pauseenter ;;
+      a_upgrade)  sys_apt_upgrade; pauseenter ;;
+      a_autoremove) sys_apt_autoremove; pauseenter ;;
+      a_fixbroken) sys_apt_fixbroken; pauseenter ;;
+      a_all)      sys_apt_update; sys_apt_upgrade; sys_apt_autoremove; sys_apt_fixbroken; pauseenter ;;
+      f_upgrade)  sys_fix_upgrade; pauseenter ;;
+      f_tz)       sys_fix_timezone; pauseenter ;;
+      f_kb)       sys_fix_keyboard; pauseenter ;;
+      f_peas)     sys_install_peas_opt; pauseenter ;;
+      f_xfce)     sys_fix_brokenxfce; pauseenter ;;
+      f_key)      ensure_sudo; sys_kali_signingkey; pauseenter ;;
+      f_code)     ensure_sudo; sys_install_vscode; pauseenter ;;
+      back)       return 0 ;;
+    esac
+  done
+}
+
+# ── main menu ──
+main_menu_ui() {
+  local cat ci ct n inst start="" q
+  while true; do
+    scan_tool_counts
+    n="$(wc -w <<<"$MY_TOOLSET")"; inst="$(toolset_installed_count)"
+    ui_reset
+    UI_HDRFN=ui_header_main
+    ui_head "SETUP"
+    ui_item "$NEWSYS_LABEL" newvm "First run: signing key, sources, dev packages, rockyou, go/pipx, docker compose, Chrome/Ghidra/VS Code, core tools, then your toolset and guest tools / hardware setup." "first run" "$DIM"
+    ui_item "My toolset" toolset "Install, modify or run an engagement install (toolset first, then extras). Currently ${n} tools, ${inst} installed." "${inst}/${n}" "$GREEN"
+    ui_item "Check for outdated tools" outdated "Compares what you installed against apt, PyPI, git pins and Go versions. Read-only." "" ""
+    ui_item "Update outdated tools" update "Finds outdated tools, then lets you tick which ones to update (apt, pipx, git clones, Go)." "" ""
+    ui_head "TOOLS BY CATEGORY"
+    for cat in "${CATEGORY_KEYS[@]}"; do
+      IFS=/ read -r ci ct <<<"${SCAN_CAT_COUNTS[$(cat_index "$cat")]}"
+      local col="$DIM"; [ "$ci" -gt 0 ] && col="$YELLOW"; [ "$ci" -eq "$ct" ] && col="$GREEN"
+      ui_item "${CATEGORY_LABEL[$cat]}" "cat:$cat" "Browse ${ct} tools — tick several and install them together. ${ci} already installed." "${ci}/${ct}" "$col"
+    done
+    ui_head "SYSTEM & MORE"
+    ui_item "System & maintenance" maint "Fix missing, VM guest tools / hardware, apt maintenance, mirror speedtest, Docker/Podman, identity, root login, timezone, keyboard." "" ""
+    ui_item "Install EVERYTHING" all "Installs every tool in every category. Takes a long time." "" ""
+    ui_item "Uninstall a tool" uninstall "Remove an installed tool (asks first)." "" ""
+    ui_item "Configure shell (Exegol-style zsh)" shell "Autosuggestions, fzf, history and prompt. Backs up ~/.zshrc first." "" ""
+    ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to the backup taken before 'shell'." "" ""
+    ui_item "Doctor (environment check)" doctor "Distro, platform, containers, Impacket and key dependencies." "" ""
+    ui_item "Help" help "All commands and options." "" ""
+    ui_item "Quit" quit "" "" ""
+    UI_KEYS="/"; UI_START="$start"
+    UI_HINT="↑↓ move · enter open · / search · esc/q quit"
+    ui_run
+    case "$UI_RET" in
+      eof|cancel) echo "Bye."; exit 0 ;;
+      key) start="$UI_PICK"; clear 2>/dev/null || true; read -rp "$(echo -e "${CYAN}?${NC} Search for: ")" q; [ -n "$q" ] && menu_search "$q"; pauseenter; continue ;;
+    esac
+    start="$UI_PICK"
+    clear 2>/dev/null || true
+    case "${UI_VAL[$UI_PICK]}" in
+      cat:*)     category_menu_ui "${UI_VAL[$UI_PICK]#cat:}" ;;
+      newvm)     SCAN_DIRTY=1; sys_new_vm_setup; pauseenter ;;
+      toolset)   toolset_menu_ui ;;
+      outdated)  cmd_outdated; pauseenter ;;
+      update)    update_menu_ui ;;
+      maint)     system_menu_ui ;;
+      all)
+        read -rp "$(echo -e "${CYAN}?${NC} Install EVERY tool in EVERY category? (${SCAN_INST}/${SCAN_TOTAL} already installed) This takes a while. [y/N]: ")" q
+        [[ "$q" =~ ^[Yy]$ ]] && install_everything
+        SCAN_DIRTY=1; pauseenter ;;
+      uninstall) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
+      shell)     cmd_shell; SCAN_DIRTY=1; pauseenter ;;
+      restore)   cmd_shell_restore; pauseenter ;;
+      doctor)    cmd_doctor; pauseenter ;;
+      help)      cmd_help; pauseenter ;;
+      quit)      echo "Bye."; exit 0 ;;
+    esac
+  done
+}
+
+uninstall_tool() {
+  _uninstall_tool_impl "$@"
+  local rc=$?
+  pipx_cache_clear
+  state_forget_if_gone "$1"
+  return $rc
+}
+
 # Main-menu "U": ask for a tool by key or name, then uninstall it.
 menu_uninstall() {
   local q k cat hits=()
@@ -4577,6 +5611,7 @@ menu_uninstall() {
 }
 
 main_menu() {
+  if ui_interactive; then main_menu_ui; return; fi
   while true; do
     clear 2>/dev/null || true
     # One animated pass over every category: fills SCAN_CAT_COUNTS[] +
@@ -4593,6 +5628,8 @@ main_menu() {
     _mrow F "Fix missing (full parity)"     G "$GUEST_LABEL"
     _mrow '=' "Fastest-mirror speedtest"      E "Enable root login (opt-in)"
     _mrow C "Docker / Podman setup"         I "Identity (new user + hostname)"
+    _mrow T "My toolset (install / list)"   O "Outdated tools check"
+    printf "  ${GREEN}%s)${NC} %s\n" P "Update outdated tools"
 
     echo -e "\n${CYAN}TOOL CATEGORIES${NC}"
     i=1
@@ -4616,6 +5653,9 @@ main_menu() {
       /*) menu_search "${choice#/}"; pauseenter ;;
       [Nn]) SCAN_DIRTY=1; sys_new_vm_setup; pauseenter ;;
       [Mm]) sys_maintenance_menu ;;
+      [Tt]) report_begin; sys_my_toolset; run_report; SCAN_DIRTY=1; pauseenter ;;
+      [Oo]) cmd_outdated; pauseenter ;;
+      [Pp]) cmd_update; pauseenter ;;
       [Uu]) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
       [Ff]) SCAN_DIRTY=1; report_begin; sys_fix_missing; run_report; pauseenter ;;
       [Gg]) SCAN_DIRTY=1; sys_vm_guest_tools; pauseenter ;;
@@ -4992,41 +6032,41 @@ pins_update() {
 }
 
 pins_check() {
-  local t x b c d line bad=0 code cur fp
+  local t px pb pc nbad=0 http upstream
   [ -f "$PINS_FILE" ] || { error "No pins file at $PINS_FILE"; return 1; }
-  while read -r t x b c d _; do
+  while read -r t px pb pc _; do
     case "$t" in ''|'#'*) continue ;; esac
     case "$t" in
       dl|gh)
-        local u; [ "$t" = dl ] && u="$b" || u="$c"
-        if [ "${u:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $x"; bad=1; continue; fi
-        code="$(curl -sIL -o /dev/null -w '%{http_code}' --retry 2 "$u")"
-        if [ "$code" = 200 ]; then echo -e "  ${GREEN}ok${NC}        $u"; else echo -e "  ${RED}GONE ($code)${NC} $u"; bad=1; fi ;;
+        local purl; [ "$t" = dl ] && purl="$pb" || purl="$pc"
+        if [ "${purl:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $px"; nbad=1; continue; fi
+        http="$(curl -sIL -o /dev/null -w '%{http_code}' --retry 2 "$purl")"
+        if [ "$http" = 200 ]; then echo -e "  ${GREEN}ok${NC}        $purl"; else echo -e "  ${RED}GONE ($http)${NC} $purl"; nbad=1; fi ;;
       git)
-        if [ "${b:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $x"; bad=1; continue; fi
-        cur="$(git ls-remote "$x" HEAD 2>/dev/null | cut -f1 | head -1)"
-        if [ -z "$cur" ]; then echo -e "  ${RED}GONE${NC}      $x"; bad=1
-        elif [ "$cur" = "$b" ]; then echo -e "  ${GREEN}ok${NC}        $x (at upstream HEAD)"
-        else echo -e "  ${GREEN}ok${NC}        $x ${DIM}(upstream has moved on; pinned ${b:0:8})${NC}"; fi ;;
+        if [ "${pb:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $px"; nbad=1; continue; fi
+        upstream="$(git ls-remote "$px" HEAD 2>/dev/null | cut -f1 | head -1)"
+        if [ -z "$upstream" ]; then echo -e "  ${RED}GONE${NC}      $px"; nbad=1
+        elif [ "$upstream" = "$pb" ]; then echo -e "  ${GREEN}ok${NC}        $px (at upstream HEAD)"
+        else echo -e "  ${GREEN}ok${NC}        $px ${DIM}(upstream has moved on; pinned ${pb:0:8})${NC}"; fi ;;
       go)
-        if [ "${b:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $x"; bad=1; continue; fi
-        local esc="$(printf '%s' "$x" | sed -E 's/[A-Z]/!\L&/g')" p="$x" okv=""
+        if [ "${pb:--}" = "-" ]; then echo -e "  ${YELLOW}unpinned${NC}  $px"; nbad=1; continue; fi
+        local esc p="$px" okv=""
         while [[ "$p" == */* ]]; do
           esc="$(printf '%s' "$p" | sed -E 's/[A-Z]/!\L&/g')"
-          curl -fsSL -o /dev/null "https://proxy.golang.org/$esc/@v/$b.info" 2>/dev/null && { okv=1; break; }
+          curl -fsSL -o /dev/null "https://proxy.golang.org/$esc/@v/$pb.info" 2>/dev/null && { okv=1; break; }
           p="${p%/*}"
         done
-        if [ -n "$okv" ]; then echo -e "  ${GREEN}ok${NC}        $x@$b"; else echo -e "  ${RED}GONE${NC}      $x@$b"; bad=1; fi ;;
+        if [ -n "$okv" ]; then echo -e "  ${GREEN}ok${NC}        $px@$pb"; else echo -e "  ${RED}GONE${NC}      $px@$pb"; nbad=1; fi ;;
       key)
-        local tk; tk="$(mktemp)"
-        if curl -fsSL -o "$tk" "$x" && grep -qx "$b" < <(gpg --show-keys --with-colons "$tk" 2>/dev/null | awk -F: '$1=="fpr"{print $10}'); then
-          echo -e "  ${GREEN}ok${NC}        key $x"
-        else echo -e "  ${RED}KEY CHANGED${NC} $x (expected $b)"; bad=1; fi
-        rm -f "$tk" ;;
+        local keyf; keyf="$(mktemp)"
+        if curl -fsSL -o "$keyf" "$px" && grep -qx "$pb" < <(gpg --show-keys --with-colons "$keyf" 2>/dev/null | awk -F: '$1=="fpr"{print $10}'); then
+          echo -e "  ${GREEN}ok${NC}        key $px"
+        else echo -e "  ${RED}KEY CHANGED${NC} $px (expected $pb)"; nbad=1; fi
+        rm -f "$keyf" ;;
     esac
   done < "$PINS_FILE"
-  [ "$bad" -eq 0 ] && info "All pins resolve." || warn "Some pins need attention — see above."
-  return $bad
+  [ "$nbad" -eq 0 ] && info "All pins resolve." || warn "Some pins need attention — see above."
+  return $nbad
 }
 
 pins_list() {
@@ -5134,7 +6174,7 @@ _uninst_rm() {
   dry_or_run "Removing $target" $sudo_cmd rm -rf -- "$target"
 }
 
-uninstall_tool() {
+_uninstall_tool_impl() {
   local key="$1" name="${TOOL_NAME[$1]:-$1}" plan line kind target sim n bad other failed=0
   if [ -z "${TOOL_NAME[$key]:-}" ]; then error "Unknown tool: $key"; return 1; fi
   if [ -z "${TOOL_CHECK[$key]:-}" ]; then warn "$name is an action, not an install — nothing to uninstall."; return 0; fi
@@ -5204,11 +6244,11 @@ detect_hardware
 if is_bare_metal; then NEWSYS_LABEL="New system setup (first run)"; GUEST_LABEL="Hardware setup (drivers/firmware)"
 else NEWSYS_LABEL="New VM setup (first run)"; GUEST_LABEL="VM guest tools"; fi
 detect_containers
-trap 'pins_report_unverified; _sudo_cleanup; rf_log_notice; rm -f "$RF_UNVERIFIED_FILE"' EXIT
+trap 'ui_leave; pins_report_unverified; _sudo_cleanup; rf_log_notice; rm -f "$RF_UNVERIFIED_FILE"' EXIT
 # Ctrl-C / TERM mid-install: run the same cleanup (restore cursor, drop
 # the sudo keep-alive) then exit with the conventional 128+signal code.
-trap '_sudo_cleanup; exit 130' INT
-trap '_sudo_cleanup; exit 143' TERM
+trap 'ui_leave; _sudo_cleanup; exit 130' INT
+trap 'ui_leave; _sudo_cleanup; exit 143' TERM
 
 ARGS=()
 for arg in "$@"; do
@@ -5222,7 +6262,9 @@ for arg in "$@"; do
     STRICT=true
   elif [ "$arg" = "--allow-unverified" ]; then
     ALLOW_UNVERIFIED=true
-  elif [ "$arg" = "--no-color" ] || [ "$arg" = "--plain" ] || [ "$arg" = "--no-anim" ]; then
+  elif [ "$arg" = "--plain" ]; then
+    PLAIN_UI=true
+  elif [ "$arg" = "--no-color" ] || [ "$arg" = "--no-anim" ]; then
     :
   else
     ARGS+=("$arg")
@@ -5244,8 +6286,13 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] &
   esac
 fi
 
+load_my_toolset
+
 case "${1:-}" in
   menu|"") main_menu ;;
+  outdated) shift; cmd_outdated "$@" ;;
+  update) shift; cmd_update "$@" ;;
+  state) shift; cmd_state "$@" ;;
   pins) shift; cmd_pins "$@" ;;
   uninstall|remove)
     banner
@@ -5296,16 +6343,7 @@ case "${1:-}" in
   newvm|new-vm|newsystem) banner; sys_new_vm_setup ;;
   hardware|hw)    banner; sys_baremetal_setup ;;
   fix-missing)    banner; report_begin; sys_fix_missing; run_report ;;
-  my-toolset|mytoolset)
-    case "${2:-}" in
-      list|--list|-l) sys_my_toolset_list ;;
-      "") banner; report_begin; sys_my_toolset; run_report ;;
-      *)
-        error "Usage: ./${APP_CMD} my-toolset [list]"
-        exit 1
-        ;;
-    esac
-    ;;
+  my-toolset|mytoolset) shift; cmd_my_toolset "$@" ;;
   vm-tools|guest-tools) banner; sys_vm_guest_tools ;;
   fix) banner; shift; cmd_fix "$@" ;;
   mirror)         banner; sys_mirror_speedtest ;;

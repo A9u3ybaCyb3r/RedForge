@@ -100,6 +100,7 @@ go github.com/rverton/webanalyze/cmd/webanalyze v0.4.6
 go github.com/sensepost/gowitness v0.0.0-20261011045312-601c84367aaf
 go github.com/tomnomnom/httprobe v0.1.2
 go github.com/tomnomnom/assetfinder v0.1.1
+go github.com/ropnop/kerbrute v1.0.3
 gh peass-ng/PEASS-ng /linpeas.sh https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas.sh ae49c7569ca1733ff21ce3112b82e2d8f57e758d352252608314f8988a7989e8
 gh peass-ng/PEASS-ng /linpeas_darwin_amd64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_darwin_amd64 da3c1cc6e75c554dbfcfc81c6208fc47e8f34f35c5d5ca930e48eca4d9bbe423
 gh peass-ng/PEASS-ng /linpeas_darwin_arm64 https://github.com/peass-ng/PEASS-ng/releases/download/20261207-948540be/linpeas_darwin_arm64 07704a820fa4c3e90057be43a2f99c2dd9cfa3b4861a3e0debe9c938fb45bdeb

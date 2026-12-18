@@ -55,8 +55,16 @@ what v3 added) for anyone extending it.
 
 ./redforge newvm                    # first-run VM setup (first-run setup, Kali + Parrot)
 ./redforge fix-missing              # same fixes without the final prompts
-./redforge my-toolset                # install just your MY_TOOLSET pick (also offered inside newvm)
-./redforge my-toolset list           # show MY_TOOLSET's tools + install status, without installing
+./redforge my-toolset                # install your personal toolset (also offered inside newvm)
+./redforge my-toolset list           # show your toolset's tools + install status, without installing
+./redforge my-toolset edit           # pick your toolset with arrow keys + space (saved to ~/.config/redforge/toolset.conf)
+./redforge my-toolset add|remove <tool>   # same without the picker (works in scripts)
+./redforge my-toolset extras         # install your toolset FIRST, then pick extra tools for this engagement
+./redforge my-toolset reset          # back to the built-in default list
+./redforge outdated [--all] [target…] # which installed tools are behind apt / PyPI / git pins / Go (read-only)
+./redforge update [target…]          # update what `outdated` finds (shows the plan first; --yes skips the prompt)
+./redforge state [list|sync|path]    # the install state file behind `outdated`
+./redforge --plain                   # numbered menus instead of arrow-key menus
 ./redforge maintenance [sub]        # update | upgrade | autoremove | fixbroken | all
 ./redforge vm-tools                 # hypervisor guest tools for the detected VM
 ./redforge mirror                   # fastest Kali mirror speedtest + sources rewrite (on confirm)
@@ -125,32 +133,61 @@ with `./redforge --dry-run newvm`.
 #### Personal toolset
 
 After the base `newvm` bundle, RedForge asks (default yes, skippable with
-`n`) whether to also install a second, separately-edited list: `MY_TOOLSET`
-near the top of the `redforge` script, just under `NEWVM_TOOLS`. It's the
-same mechanism — a space-separated list of tool keys, installed through the
-normal `install_tool`/`TOOL_CHECK` machinery, so already-installed entries
-are skipped and everything still shows up in `./redforge list`/`search`. Add
-or remove keys there to make `newvm` match your own kit on every fresh box;
-in non-interactive runs (`--dry-run`, piped output, cron) it installs without
-asking. `./redforge my-toolset list` shows exactly what's in it — name,
-category and live install status — without installing anything, so you can
-check what a `newvm`/`my-toolset` run would do first. It currently ships with:
+`n`) whether to also install your personal toolset: the baseline kit you want
+on every machine. It ships with a built-in default (`DEFAULT_MY_TOOLSET` in the
+script); your own list lives in `~/.config/redforge/toolset.conf` (one tool
+key per line) and overrides it, so changing your kit never means editing the
+script. It goes through the normal `install_tool`/`TOOL_CHECK` machinery, so
+already-installed entries are skipped.
 
-- `ligolo_ng`, `rubeus`, `mimikatz`, `php_reverse_shell`,
-  `pkinit_tools`, `pywhisker`, `targeted_kerberoast`, `sliver`, `lazagne`,
-  `sysinternals`, `certify`, `updog`, `soapy`, `adwsdomaindump`, `bofhound`,
-  `inveigh`, `domain_password_spray`, `trevorspray`, `smb_killer`, `udpz`,
-  `rusthound`, `penelope`, `rlwrap`, `pre2k`, `bloodhound`, `bloodyad`,
-  `naabu`, `nuclei`, `feroxbuster`, `dirsearch`, `bloodbash`
-- `adidnsdump` — new catalog tool (pipx), AD-integrated DNS zone dumping over LDAP
-- `bloodhound_ctl` — new catalog tool: writes `bloodhound-stop` /
-  `bloodhound-restart` / `bloodhound-status` wrappers to `~/.local/bin`,
-  since the apt `bloodhound` package only ships `bloodhound` (start) and
-  `bloodhound-setup` with no way to stop, restart or check status
-- `httpx`, `katana` — new catalog tools (`webapp` category): ProjectDiscovery's
-  HTTP prober and web crawler. Kali/Parrot package httpx as `httpx-toolkit`
-  (the plain `httpx` apt name collides with the Python httpx library), so
-  the installer checks/installs under that name but the command is `httpx`.
+- **Change it:** *My toolset* → *Modify my toolset* (arrows + space to tick any
+  tool in the catalog, enter to save), or `./redforge my-toolset add|remove <tool>`.
+  `my-toolset reset` goes back to the default.
+- **Per-engagement extras:** *My toolset* → *Engagement install* (or
+  `./redforge my-toolset extras`) installs your main toolset first, then shows
+  a checklist of everything else that isn't installed yet. Ticked extras are
+  installed for this engagement only, unless you answer *yes* to adding them to
+  your saved toolset.
+
+In non-interactive runs (`--dry-run`, piped output, cron) the toolset installs
+without asking.
+
+#### Arrow-key menus
+
+On a real terminal the menu is arrow-driven: **↑/↓** move, **Enter** opens,
+**Space** ticks tools in a list, **a** ticks all missing / **n** clears, **u**
+uninstalls the highlighted tool, **/** searches, **Esc** goes back (and quits on
+the main screen).
+Menu items are chosen with the arrows and Enter only — there are no letter
+shortcuts. Without a TTY (pipes, cron, CI) or with `--plain` / `NO_TUI=1` you get
+the original numbered menus, which do use letters.
+
+#### Keeping tools current (`outdated`, state file)
+
+RedForge records what it installs in `~/.config/redforge/installed.tsv`
+(`key`, install method, version/commit, date, and whether it was
+*installed* by RedForge or *adopted* because it was already there). The first
+`outdated`/`state` run adopts everything already installed.
+
+`./redforge outdated` then compares each tracked tool against its source:
+**apt** (candidate vs installed, as of your last `apt update`), **pipx**
+(latest on PyPI, or the pinned commit for git installs), **git clones** and
+**go** installs (the commit/version in `redforge.pins`, or upstream with
+`--latest`). Binaries, single scripts and containers are shown as *not
+version-tracked*. It is read-only; add `--all` to list current tools too, or a
+category/tool name to check just that.
+
+**Updating:** `./redforge update [category|tool …]` shows the plan, asks, then updates
+each tool the way it was installed — one `apt-get install --only-upgrade` for all
+apt tools (after an `apt update`, skip with `--no-refresh`), `pipx upgrade` for
+PyPI tools, a reinstall at the pinned commit for pipx git installs, a
+fetch + checkout of the pinned commit for git clones (clones with local changes
+are left alone; a `.venv` gets its requirements refreshed), and `go install` at
+the pinned version. Each tool is re-checked afterwards and the state file
+refreshed. Updates follow `redforge.pins` — run `./redforge pins update` to move
+the pins first, or add `--latest` to ignore them. Without a terminal, `update`
+only applies changes when you pass `--yes`. In the menu, *Update outdated
+tools* lists what's outdated with everything ticked so you can untick what to skip.
 
 ### Bare metal (physical machines)
 
@@ -230,7 +267,7 @@ command names don't collide. `./redforge impacket` shows both versions.
 
 ## Categories & tools
 
-121 tools across 14 categories. `./redforge list` is the live source of
+122 tools across 14 categories. `./redforge list` is the live source of
 truth, with install status and versions; `./redforge search <term>` finds a
 tool by name or description. Tools that Kali and Parrot already ship by
 default (Nmap, Metasploit, Burp, Hashcat, John, Nikto, …) are not in the
@@ -383,16 +420,28 @@ Fragile downloads — GitHub release binaries, raw scripts, `git clone`s, `pipx 
 
 Honest limits: hashes are **trust-on-first-use** as of the day they were pinned (GitHub-recorded digests were used where the release had them, e.g. PEASS-ng; older releases were hashed on download). A pin proves "same bytes as when pinned", not "safe". Items that change constantly on purpose (Sysinternals, AWS CLI, Chrome, Kali keyring) are listed as `rolling`. Anything installed without a pin is listed at the end of the run and in the log. Sliver now installs from apt when available instead of `curl | sudo bash`.
 
-## CI
+## Tests & CI
 
-`.github/workflows/ci.yml` runs on every push/PR and weekly (upstream links rot while nobody pushes):
+Everything runs through one entry point, locally or in CI — no root and no network needed for the default run, and nothing on the host is changed (every test uses a throw-away `HOME`, and anything that could install runs with `--dry-run`):
 
-| Job | Checks |
+```bash
+ci/run-tests.sh            # static + cli + ui  (about 2-3 minutes)
+ci/run-tests.sh static     # bash -n, ShellCheck (zero warnings), pins-lint, catalog consistency
+ci/run-tests.sh cli        # every command in --dry-run, every category, state file, my-toolset, error handling
+ci/run-tests.sh ui         # the arrow-key menus, driven through a real pseudo-terminal
+RF_TEST_NETWORK=1 ci/run-tests.sh network   # real git/pipx/(Go) updates in a temp HOME, pins check + pins-verify
+```
+
+| Group | What it proves |
 |---|---|
-| **lint** | `bash -n`; `shellcheck --severity=warning` (config in `.shellcheckrc`); `ci/pins-lint.sh`; dry-run smoke tests (`version`, `help`, `list`, `pins list`, `--dry-run newvm/install-all/fix-missing/my-toolset`) |
-| **urls** | `./redforge pins check` (every URL answers, commits/versions exist, apt key fingerprints unchanged) and `ci/pins-verify.sh` (re-downloads every pinned file and compares its sha256) |
+| **static** | Syntax, ShellCheck at warning level is clean, `redforge.pins` is well-formed, and the catalog is consistent (`ci/catalog_check.py`: every tool has a description, check and installer, lives in exactly one category, and is referenced correctly by the newvm/toolset bundles and the docs). The catalog check is itself tested against a deliberately broken copy. |
+| **cli** | `version`/`help`/`doctor`/`list`/`search`, typo suggestions, bad input rejected, a dry-run of `newvm`, `my-toolset`, `install-all` and every category with no runtime errors and no install target touched, the saved toolset (`add`/`remove`/`reset`), the state file format, and `update`/`outdated` argument handling. |
+| **ui** | Menus render, arrows move/wrap/jump, the old letter shortcuts do nothing, Enter/Esc navigate and remember position, ticking tools works, the terminal is restored on Esc and Ctrl-C, a 16-row terminal scrolls, and piped input falls back to the numbered menu. |
+| **network** | An old git clone, pipx package and Go build are each reported outdated and then brought to the pinned/latest version; a non-terminal `update` without `--yes` refuses and changes nothing; clones with local changes are left alone; plus `pins check` and `ci/pins-verify.sh`. |
 
-`ci/pins-lint.sh` is offline and also runs locally: it validates the format of `redforge.pins` and fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`. The `urls` job can fail because upstream moved or changed a file rather than because of your commit — that is the point; review it, then `./redforge pins update <filter>`.
+`.github/workflows/ci.yml` runs **static** and then **cli + ui** inside `kalilinux/kali-rolling` (and `parrotsec/core`, currently non-blocking) on every push and pull request. The **network** group runs weekly and on demand, because upstream links and files rot while nobody pushes — a red weekly run usually means an upstream moved, not that your commit broke something; review it, then `./redforge pins update <filter>`.
+
+`ci/pins-lint.sh` is offline and also fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`.
 
 ## Uninstalling
 

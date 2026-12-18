@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Drives the real ./redforge menus through a pseudo-terminal with simulated key presses.
+
+Everything runs with --dry-run in a throw-away HOME, so nothing is installed and
+nothing outside the temp folder is touched. Standard library only.
+
+Usage: ci/ui_tests.py [path-to-redforge]       exit 0 = all passed
+"""
+import fcntl
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import sys
+import tempfile
+import termios
+import time
+from pathlib import Path
+
+SCRIPT = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "redforge")
+KEYS = {"up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "enter": "\r",
+        "space": " ", "esc": "\x1b", "pgdn": "\x1b[6~", "pgup": "\x1b[5~", "home": "\x1b[H", "end": "\x1b[F"}
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+class Session:
+    """One redforge process attached to a pty."""
+
+    def __init__(self, args=(), rows=40, cols=110, env=None):
+        self.home = tempfile.mkdtemp(prefix="rf-ui-")
+        e = dict(os.environ, TERM="xterm-256color", HOME=self.home, XDG_CONFIG_HOME=self.home + "/.config",
+                 GOPATH=self.home + "/go", GOCACHE=self.home + "/.cache/go", NO_COLOR="")
+        e.pop("NO_COLOR", None)
+        e.pop("NO_TUI", None)
+        e.update(env or {})
+        self.buf = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(self.home)
+            os.execvpe("bash", ["bash", SCRIPT, *args], e)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.alive = True
+
+    def pump(self, seconds=0.3):
+        end = time.time() + seconds
+        while time.time() < end and self.alive:
+            r, _, _ = select.select([self.fd], [], [], 0.05)
+            if r:
+                try:
+                    d = os.read(self.fd, 65536)
+                except OSError:
+                    self.alive = False
+                    break
+                if not d:
+                    self.alive = False
+                    break
+                self.buf += d
+
+    def screen(self):
+        """The last full frame, escape codes stripped."""
+        txt = self.buf.decode("utf8", "replace")
+        return ANSI.sub("", txt.split("\x1b[H")[-1])
+
+    def raw(self):
+        return self.buf.decode("utf8", "replace")
+
+    def wait_for(self, text, timeout=25):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.2)
+            if text in self.screen():
+                return True
+            if not self.alive:
+                break
+        return text in self.screen()
+
+    def wait_text(self, text, timeout=25):
+        """Like wait_for but searches everything printed since the start (for non-menu output)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.2)
+            if text in ANSI.sub("", self.raw()):
+                return True
+            if not self.alive:
+                break
+        return text in ANSI.sub("", self.raw())
+
+    def send(self, *keys, settle=0.4):
+        for k in keys:
+            os.write(self.fd, KEYS.get(k, k).encode())
+            self.pump(settle)
+
+    def cursor_line(self):
+        for line in self.screen().splitlines():
+            if "❯" in line:
+                return line.split("❯", 1)[1].strip()
+        return None
+
+    def exited(self, timeout=8):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.2)
+            try:
+                pid, _ = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                return True
+            if pid:
+                return True
+        return False
+
+    def close(self):
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        except (ProcessLookupError, ChildProcessError):
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        shutil.rmtree(self.home, ignore_errors=True)
+
+
+results = []
+
+
+def check(name, cond, detail=""):
+    results.append((name, bool(cond)))
+    print(("ok     - " if cond else "NOT OK - ") + name)
+    if not cond and detail:
+        for line in str(detail).splitlines()[:25]:
+            print("         | " + line)
+
+
+def with_session(fn, *a, **kw):
+    s = Session(*a, **kw)
+    try:
+        fn(s)
+    except Exception as exc:  # a crashed test must not hide the others
+        check(fn.__name__ + " (no exception)", False, repr(exc) + "\n" + s.screen()[-1500:])
+    finally:
+        s.close()
+
+
+# ── tests ────────────────────────────────────────────────────────
+
+def t_main_menu_renders(s):
+    ok = s.wait_for("SETUP")
+    scr = s.screen()
+    check("main menu: renders in the arrow-key UI", ok and "TOOLS BY CATEGORY" in scr and "Quit" in scr, scr)
+    check("main menu: cursor starts on the first item", (s.cursor_line() or "").startswith("New VM setup") or (s.cursor_line() or "").startswith("New system setup"), s.cursor_line())
+    check("main menu: no letter shortcuts are drawn beside items", not re.search(r"^ {2}[❯ ] [A-Z0-9=?] {1,2}[A-Za-z]", scr, re.M), scr)
+    check("main menu: hint line has no letter-shortcut text", "shortcut" not in scr.lower(), scr)
+    check("main menu: update + outdated entries exist", "Check for outdated tools" in scr and "Update outdated tools" in scr, scr)
+
+
+def t_arrows_move_cursor(s):
+    s.wait_for("SETUP")
+    first = s.cursor_line()
+    s.send("down")
+    second = s.cursor_line()
+    s.send("down", "up")
+    back = s.cursor_line()
+    check("arrows: down moves the cursor", second and second != first, f"{first!r} -> {second!r}")
+    check("arrows: up returns to the previous item", back == second, f"{back!r} vs {second!r}")
+    s.send("end")
+    last = s.cursor_line()
+    check("arrows: End jumps to the last item (Quit)", last and last.startswith("Quit"), last)
+    s.send("down")
+    check("arrows: down at the bottom wraps to the top", s.cursor_line() == first, s.cursor_line())
+
+
+def t_letters_do_nothing(s):
+    s.wait_for("SETUP")
+    before = s.cursor_line()
+    s.send("t", "m", "d", "o", "p", "n", "u", "s", "r", "?")  # all former shortcuts
+    after = s.cursor_line()
+    check("letters: former shortcut keys no longer jump or act", before == after and s.alive and "SETUP" in s.screen(), f"{before!r} -> {after!r}")
+
+
+def t_open_submenu_and_back(s):
+    s.wait_for("SETUP")
+    s.send("down", "enter")  # My toolset
+    ok = s.wait_for("Modify my toolset", 10)
+    scr = s.screen()
+    check("submenu: Enter opens My toolset", ok and "Install my toolset" in scr and "Engagement install" in scr, scr)
+    s.send("esc")
+    ok = s.wait_for("TOOLS BY CATEGORY", 10)
+    check("submenu: Esc returns to the main menu", ok, s.screen())
+    check("submenu: cursor position is remembered on return", (s.cursor_line() or "").startswith("My toolset"), s.cursor_line())
+
+
+def t_category_ticking(s):
+    s.wait_for("SETUP")
+    s.send("down", "down", "down", "down", "enter")  # first category (OSINT)
+    ok = s.wait_for("0 selected", 10)
+    check("category: tool picker opens with nothing ticked", ok and "[ ]" in s.screen(), s.screen())
+    s.send("space", "space")
+    check("category: Space ticks and advances", "2 selected" in s.screen() and "[✔]" in s.screen(), s.screen())
+    s.send("n")
+    check("category: n clears the ticks", "0 selected" in s.screen(), s.screen())
+    s.send("a")
+    sel = re.search(r"(\d+) selected", s.screen())
+    check("category: a ticks every tool that is not installed yet", sel is not None and int(sel.group(1)) >= 1, s.screen())
+    s.send("n", "space", "enter")  # install one ticked tool (dry-run)
+    ok = s.wait_text("Dry-run summary", 30)
+    check("category: Enter runs the install for ticked tools (dry-run summary printed)", ok, ANSI.sub("", s.raw())[-1200:])
+    check("category: dry-run never reports a real install", "Installed:" not in ANSI.sub("", s.raw()).split("Dry-run summary")[-1][:300], ANSI.sub("", s.raw())[-600:])
+
+
+def t_toolset_editor_checklist(s):
+    s.wait_for("SETUP")
+    s.send("down", "enter")
+    s.wait_for("Modify my toolset", 10)
+    s.send("down", "down", "enter")  # Modify my toolset
+    ok = s.wait_for("Modify my toolset", 10) and s.wait_for("selected", 10)
+    scr = s.screen()
+    check("toolset editor: checklist opens, grouped by category", ok and "OSINT" in scr and "selected" in scr, scr)
+    n = re.search(r"(\d+) selected", scr)
+    check("toolset editor: current toolset is pre-ticked", n is not None and int(n.group(1)) > 10, scr)
+    s.send("esc")
+    check("toolset editor: Esc cancels without saving", not Path(s.home, ".config/redforge/toolset.conf").exists())
+
+
+def t_quit_restores_terminal(s):
+    s.wait_for("SETUP")
+    s.send("esc", settle=0.8)
+    done = s.exited()
+    raw = s.raw()
+    enter_alt, leave_alt = raw.rfind("\x1b[?1049h"), raw.rfind("\x1b[?1049l")
+    check("quit: Esc on the main menu exits", done)
+    check("quit: leaves the alternate screen and shows the cursor again", leave_alt > enter_alt >= 0 and raw.rfind("\x1b[?25h") > raw.rfind("\x1b[?25l"), raw[-300:])
+
+
+def t_ctrl_c_restores_terminal(s):
+    s.wait_for("SETUP")
+    s.send("\x03", settle=0.8)
+    done = s.exited()
+    raw = s.raw()
+    check("Ctrl-C: exits and restores the terminal", done and raw.rfind("\x1b[?1049l") > raw.rfind("\x1b[?1049h"), raw[-300:])
+
+
+def t_system_menu(s):
+    s.wait_for("SETUP")
+    s.send("end")
+    for _ in range(12):  # System & maintenance sits a few rows above Quit
+        if (s.cursor_line() or "").startswith("System & maintenance"):
+            break
+        s.send("up")
+    check("system menu: reachable with the arrows", (s.cursor_line() or "").startswith("System & maintenance"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("FIXES", 10)
+    check("system menu: opens (apt + fixes sections)", ok and "apt update" in s.screen(), s.screen())
+    s.send("esc")
+    check("system menu: Esc goes back", s.wait_for("TOOLS BY CATEGORY", 10))
+
+
+def t_small_terminal_scrolls(s):
+    s.wait_for("SETUP", 15)
+    s.send("end")
+    check("small terminal (80x16): list scrolls and still reaches the last item", (s.cursor_line() or "").startswith("Quit") and re.search(r"\d+/\d+", s.screen()) is not None, s.screen())
+
+
+def t_piped_falls_back_to_plain():
+    import subprocess
+    home = tempfile.mkdtemp(prefix="rf-plain-")
+    try:
+        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + "/.config")
+        p = subprocess.run(["bash", SCRIPT, "--no-color"], input="q\n", capture_output=True, text=True, env=env, timeout=120)
+        out = p.stdout + p.stderr
+        check("plain fallback: piped stdin gets the numbered menu (no arrow UI)", "SYSTEM & VM SETUP" in out and "N) " in out and "\x1b[?1049h" not in out, out[-800:])
+        check("plain fallback: quits cleanly on q", p.returncode == 0 and "Bye." in out, out[-400:])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def t_plain_flag_on_tty(s):
+    ok = s.wait_for("Choice (number or letter)", 25)
+    check("--plain on a terminal: numbered menu instead of arrows", ok and "❯" not in s.screen(), s.screen())
+    s.send("q\r")
+    check("--plain: q quits", s.exited())
+
+
+if __name__ == "__main__":
+    only = sys.argv[2] if len(sys.argv) > 2 else None
+    for fn in (t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back,
+               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_quit_restores_terminal,
+               t_ctrl_c_restores_terminal):
+        with_session(fn, ["--dry-run"])
+    with_session(t_small_terminal_scrolls, ["--dry-run"], rows=16, cols=80)
+    with_session(t_plain_flag_on_tty, ["--dry-run", "--plain"])
+    t_piped_falls_back_to_plain()
+    failed = [n for n, ok in results if not ok]
+    print(f"\nui_tests: {len(results) - len(failed)}/{len(results)} passed")
+    sys.exit(1 if failed else 0)

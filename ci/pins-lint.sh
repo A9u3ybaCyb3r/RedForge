@@ -41,7 +41,7 @@ for f in gettgtpkinit.py getnthash.py gets4uticket.py; do
 done
 
 # 4 ─ gh assets, git sources, go packages
-while read -r repo rx; do
+while read -r repo _; do
   grep -qE "^gh +$repo +" "$P" || bad "rf_gh_asset $repo has no gh pin"
 done < <(grep -ohE "rf_gh_asset [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ '[^']*'" "$S" | sed -E "s/rf_gh_asset +([^ ]+) +'(.*)'/\1 \2/" | sort -u)
 for g in $(grep -ohE '(rf_clone +(--[a-z]+ +[0-9]* *)*|rf_git_spec +)https://[^ ")]+' "$S" | grep -oE 'https://[^ ")]+' | sed -E 's#/$##; s#\.git$##' | sort -u); do

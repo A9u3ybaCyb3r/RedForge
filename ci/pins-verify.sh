@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 P="${REDFORGE_PINS:-redforge.pins}"; rc=0; n=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-while read -r t a b c d _; do
+while read -r t _ b c d _; do
   case "$t" in dl) url="$b"; want="$c" ;; gh) url="$c"; want="$d" ;; *) continue ;; esac
   n=$((n+1))
   if ! curl -fsSL --retry 3 --retry-delay 2 -o "$tmp/f" "$url"; then echo "FAIL (download): $url"; rc=1; continue; fi

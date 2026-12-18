@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# RedForge test runner.
+#
+#   ci/run-tests.sh              offline tests (default; safe anywhere, needs no root or network)
+#   RF_TEST_NETWORK=1 ci/run-tests.sh   also run the network tests (real git/pipx/PyPI updates in a temp HOME)
+#   ci/run-tests.sh static|cli|ui|network      run one group
+#
+# Every test runs with HOME, XDG_CONFIG_HOME, GOPATH and GOCACHE pointed at a throw-away
+# directory, and everything that could install anything runs with --dry-run, so the host is
+# never changed. Exit status is non-zero if any test fails.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+ROOT="$PWD"; RF="$ROOT/redforge"
+GROUP="${1:-all}"
+PASS=0; FAIL=0; FAILED=()
+
+if [ -t 1 ]; then G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; N=$'\033[0m'; else G=''; R=''; Y=''; N=''; fi
+ok()   { PASS=$((PASS + 1)); echo "${G}ok${N}     - $1"; }
+nok()  { FAIL=$((FAIL + 1)); FAILED+=("$1"); echo "${R}NOT OK${N} - $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | head -"${3:-15}" | sed 's/^/         | /'; return 0; }
+skip() { echo "${Y}skip${N}   - $1"; }
+section() { echo; echo "── $1 ──"; }
+
+# fresh sandbox per test group; never inherits the caller's HOME/GOPATH
+new_home() { cleanup; T="$(mktemp -d /tmp/rf-test-XXXXXX)"; mkdir -p "$T/.config"; }
+rf() { env HOME="$T" XDG_CONFIG_HOME="$T/.config" GOPATH="$T/go" GOCACHE="$T/.cache/go" GOMODCACHE="$T/go/pkg/mod" \
+        NO_TUI=1 bash "$RF" --no-color "$@" </dev/null 2>&1; }
+# Go marks its module cache read-only, so make the sandbox writable before deleting it.
+cleanup() { local d; for d in "${T:-}" "${T2:-}"; do [ -n "$d" ] && [ -d "$d" ] && { chmod -R u+w "$d" 2>/dev/null; rm -rf "$d"; }; done; }
+trap cleanup EXIT
+
+assert_has()  { if grep -qE -- "$2" <<<"$OUT"; then ok "$1"; else nok "$1" "expected /$2/ in:"$'\n'"$OUT"; fi; }
+assert_lacks(){ if grep -qE -- "$2" <<<"$OUT"; then nok "$1" "unexpected /$2/ in:"$'\n'"$OUT"; else ok "$1"; fi; }
+# a dry-run must never print a shell/runtime error
+BAD_PATTERN='command not found|unbound variable|syntax error|bad substitution|bad array subscript|: line [0-9]+:|Traceback'
+
+# ═════════════════════════════════════════════════════════════════
+static_tests() {
+  section "static checks"
+  if bash -n "$RF" 2>/tmp/rf-syntax.$$; then ok "bash -n redforge"; else nok "bash -n redforge" "$(cat /tmp/rf-syntax.$$)"; fi
+  rm -f /tmp/rf-syntax.$$
+  for f in ci/*.sh; do bash -n "$f" && ok "bash -n $f" || nok "bash -n $f"; done
+  if command -v shellcheck >/dev/null 2>&1; then
+    OUT="$(shellcheck -f gcc -S warning "$RF" ci/*.sh 2>&1)"
+    if [ -z "$OUT" ]; then ok "shellcheck: no warnings"; else nok "shellcheck: warnings found" "$OUT" 25; fi
+  else skip "shellcheck not installed"; fi
+  OUT="$(bash ci/pins-lint.sh 2>&1)"; [ $? -eq 0 ] && ok "pins-lint ($OUT)" || nok "pins-lint" "$OUT"
+  OUT="$(python3 -I ci/catalog_check.py 2>&1)"; [ $? -eq 0 ] && ok "$OUT" || nok "catalog consistency" "$OUT" 30
+  # the catalog check must be able to fail, or it proves nothing
+  local mut; mut="$(mktemp)"; grep -v '^TOOL_DESC\[hydra\]=' "$RF" > "$mut"
+  if python3 -I ci/catalog_check.py "$mut" >/dev/null 2>&1; then nok "catalog check detects a deleted TOOL_DESC"; else ok "catalog check detects a deleted TOOL_DESC"; fi
+  rm -f "$mut"
+}
+
+# ═════════════════════════════════════════════════════════════════
+cli_tests() {
+  new_home
+  section "cli basics"
+  OUT="$(rf version)";            assert_has  "version prints name and number" '^RedForge v[0-9]+\.[0-9]+\.[0-9]+$'
+  OUT="$(rf help)";               assert_has  "help lists outdated"   '^ +outdated'
+  assert_has  "help lists update"        '^ +update '
+  assert_has  "help lists my-toolset edit" 'my-toolset edit'
+  assert_lacks "help mentions no letter shortcuts for arrow menus" 'letters are shortcuts'
+  OUT="$(rf doctor)";             assert_has  "doctor runs"  'Environment check'
+  assert_lacks "doctor has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf list)"
+  local total; total="$(grep -cE '✓ installed|○ not installed|\(action\)|n/a' <<<"$OUT")"
+  local want; want="$(python3 -I - <<'PY'
+import re
+print(len(set(re.findall(r'^TOOL_NAME\[(\w+)\]=', open('redforge').read(), re.M))))
+PY
+)"
+  [ "$total" = "$want" ] && ok "list shows every catalog tool ($total)" || nok "list shows every catalog tool" "list shows $total, catalog has $want"
+  assert_lacks "list has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf search kerberos)";    assert_has  "search finds kerberos tools" 'Kerbrute|Certipy|Rubeus'
+  OUT="$(rf search zzzz-no-such-tool)"; assert_has "search with no match says so" 'No tools match'
+  OUT="$(rf outdat 2>&1)";        assert_has  "typo suggests the right command" 'Did you mean.*outdated'
+  OUT="$(rf install nosuchcat)";  assert_has  "unknown category is rejected" 'Unknown category'
+  OUT="$(rf install osint nosuchtool)"; assert_has "tool outside the category is rejected" "not a tool in category"
+  OUT="$(rf uninstall nosuchtool)";     assert_has "uninstall of an unknown tool is rejected" 'Unknown tool'
+  rf install nosuchcat >/dev/null; [ $? -ne 0 ] && ok "bad input exits non-zero" || nok "bad input exits non-zero"
+
+  section "dry-run: nothing may be installed, nothing may error"
+  OUT="$(rf --dry-run newvm)"
+  assert_has  "newvm dry-run completes" 'Dry-run summary'
+  assert_lacks "newvm dry-run has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf --dry-run my-toolset)"; assert_has "my-toolset dry-run completes" 'Dry-run summary'
+  assert_lacks "my-toolset dry-run has no runtime errors" "$BAD_PATTERN"
+  local cat cats; cats="$(grep -m1 '^CATEGORY_KEYS=' "$RF" | sed -E 's/.*\((.*)\)/\1/')"
+  for cat in $cats; do
+    OUT="$(rf --dry-run install "$cat")"
+    if grep -qE "$BAD_PATTERN" <<<"$OUT"; then nok "dry-run install $cat" "$(grep -E "$BAD_PATTERN" <<<"$OUT")"
+    elif ! grep -q 'Dry-run summary' <<<"$OUT"; then nok "dry-run install $cat (no summary)" "$OUT" 10
+    else ok "dry-run install $cat"; fi
+  done
+  OUT="$(rf --dry-run install-all)"
+  assert_has  "install-all dry-run completes" 'Dry-run summary'
+  assert_lacks "install-all dry-run has no runtime errors" "$BAD_PATTERN"
+  # install targets must be untouched after all those dry-runs (podman/pipx keep their own bookkeeping files; ignore those)
+  local leaked=""; for p in .zshrc .bashrc Desktop/Tools go/bin; do [ -e "$T/$p" ] && leaked+="$p "; done
+  [ -n "$(find "$T/.local/bin" "$T/.local/share/pipx/venvs" -mindepth 1 2>/dev/null | head -1)" ] && leaked+=".local/bin-or-pipx-venvs-not-empty "
+  [ -z "$leaked" ] && ok "dry-run touched no install target (.zshrc, .bashrc, Tools dir, go/bin, ~/.local/bin, pipx venvs)" || nok "dry-run touched an install target" "left behind: $leaked"
+  # (the host may or may not have GoPhish; either answer is fine, a crash is not)
+  OUT="$(rf --dry-run update phishing)"; assert_has "update <category> runs" 'No installed tools|Everything is up to date|to update'
+  assert_lacks "update <category> has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf outdated phishing)";   assert_has "outdated <category> runs" 'No installed tools|outdated'
+  assert_lacks "outdated <category> has no runtime errors" "$BAD_PATTERN"
+
+  section "my toolset (saved list)"
+  OUT="$(rf my-toolset list)";     assert_has "toolset list shows the default" 'tool\(s\) in your personal toolset'
+  local default_n; default_n="$(grep -oE '^[0-9]+ tool' <<<"$OUT" | grep -oE '^[0-9]+')"
+  OUT="$(rf my-toolset add kerbrute Hydra bogus-tool)"
+  assert_has "add accepts a key and a display name" 'Added Kerbrute'
+  assert_has "add accepts a display name (Hydra)" 'Added Hydra|already in your toolset'
+  assert_has "add rejects an unknown tool"        'Unknown tool: bogus-tool'
+  [ -f "$T/.config/redforge/toolset.conf" ] && ok "toolset.conf is written under XDG_CONFIG_HOME" || nok "toolset.conf is written under XDG_CONFIG_HOME"
+  OUT="$(rf my-toolset list)";     assert_has "saved toolset replaces the default" 'kerbrute|Kerbrute'
+  OUT="$(rf my-toolset remove kerbrute)"; assert_has "remove works" 'Removed Kerbrute'
+  OUT="$(rf my-toolset remove kerbrute)"; assert_has "removing twice is harmless" "isn't in your toolset"
+  OUT="$(rf my-toolset reset)";    assert_has "reset returns to the built-in default" 'reset to the built-in default'
+  [ ! -f "$T/.config/redforge/toolset.conf" ] && ok "reset deletes toolset.conf" || nok "reset deletes toolset.conf"
+  OUT="$(rf my-toolset edit)";     assert_has "edit refuses without a terminal" 'needs an interactive terminal'
+  OUT="$(rf my-toolset add)";      assert_has "add with no tool shows usage" 'Usage'
+  : "${default_n:=0}"
+
+  section "state file"
+  OUT="$(rf state path)";          assert_has "state path is under XDG_CONFIG_HOME" "$T/.config/redforge/installed.tsv"
+  OUT="$(rf state sync)";          assert_has "state sync runs" 'State synced'
+  local tracked; tracked="$(grep -oE '[0-9]+ tool' <<<"$OUT" | head -1 | grep -oE '^[0-9]+')"
+  if [ "${tracked:-0}" -gt 0 ]; then
+    [ -f "$T/.config/redforge/installed.tsv" ] && ok "state file is written when tools are tracked ($tracked)" || nok "state file is written when tools are tracked" "$OUT"
+    local bad_rows bad_src
+    bad_rows="$(grep -v '^#' "$T/.config/redforge/installed.tsv" | awk -F'\t' 'NF!=5{print}' | head -3)"
+    [ -z "$bad_rows" ] && ok "every state row has 5 tab-separated fields" || nok "every state row has 5 tab-separated fields" "$bad_rows"
+    bad_src="$(grep -v '^#' "$T/.config/redforge/installed.tsv" | awk -F'\t' '$5!="installed" && $5!="adopted"{print}' | head -3)"
+    [ -z "$bad_src" ] && ok "state source is installed|adopted" || nok "state source is installed|adopted" "$bad_src"
+  else
+    [ ! -f "$T/.config/redforge/installed.tsv" ] && ok "state sync on a machine with nothing installed writes no file" || nok "state sync on an empty machine writes no file"
+  fi
+  # a hand-seeded entry for a tool that is not installed must be dropped by sync, and a seeded one must be listed first
+  printf '# test\ngophish\tfile\t-\t2020-01-01\tinstalled\n' > "$T/.config/redforge/installed.tsv"
+  if rf list | grep -E "GoPhish" | grep -q "✓ installed"; then skip "seeded-state test (GoPhish is installed on this host)"
+  else
+    OUT="$(rf state list)";  assert_lacks "state sync drops entries for tools that are no longer installed" 'GoPhish +file'
+  fi
+  rf state reset >/dev/null; [ ! -f "$T/.config/redforge/installed.tsv" ] && ok "state reset removes the file" || nok "state reset removes the file"
+  OUT="$(rf state bogus)";         assert_has "state rejects unknown subcommands" 'Usage'
+
+  section "update safety"
+  OUT="$(rf update nosuchtool)";   assert_has "update rejects unknown names" 'Unknown category or tool'
+  OUT="$(rf outdated nosuchtool)"; assert_has "outdated rejects unknown names" 'Unknown category or tool'
+}
+
+# ═════════════════════════════════════════════════════════════════
+ui_tests() {
+  section "arrow-key UI (real pty, --dry-run)"
+  if ! python3 -c 'import pty, termios' 2>/dev/null; then skip "pty not available"; return; fi
+  if ! command -v tput >/dev/null 2>&1; then skip "tput (ncurses-bin) not installed"; return; fi
+  OUT="$(python3 -I ci/ui_tests.py "$RF" 2>&1)"; local rc=$?
+  local n_ok n_bad; n_ok="$(grep -c '^ok ' <<<"$OUT")"; n_bad="$(grep -c '^NOT OK' <<<"$OUT")"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -eq 0 ]; then echo "${G}ok${N}     - ui_tests: $n_ok checks passed"
+  else FAILED+=("ui_tests"); echo "${R}NOT OK${N} - ui_tests: $n_bad failed"; grep -E '^NOT OK' -A8 <<<"$OUT" | sed 's/^/         | /' | head -60; fi
+}
+
+# ═════════════════════════════════════════════════════════════════
+# Network tests: real downloads/installs, but only inside a temp HOME. No sudo is used
+# (apt tools are never selected). Mirrors the manual update tests: an old git clone, an old
+# pipx package, and (optionally, slow) an old Go build must each be brought to the pinned/latest version.
+network_tests() {
+  section "network: real updates inside a temporary HOME"
+  command -v git >/dev/null || { skip "git missing"; return; }
+  new_home; mkdir -p "$T/Desktop/Tools"
+  local pin; pin="$(awk '$1=="git" && $2 ~ /dirkjanm\/krbrelayx/ {print $3}' redforge.pins)"
+  if git clone -q --filter=blob:none https://github.com/dirkjanm/krbrelayx "$T/Desktop/Tools/krbrelayx" 2>/dev/null; then
+    git -C "$T/Desktop/Tools/krbrelayx" checkout -q --detach "$pin"~2 2>/dev/null
+    OUT="$(rf outdated krbrelayx)";   assert_has "git: a clone behind the pin is reported outdated" 'krbrelayx +git .*outdated'
+    OUT="$(rf update krbrelayx)";     assert_has "git: update without --yes in a non-tty refuses" 'Not a terminal'
+    [ "$(git -C "$T/Desktop/Tools/krbrelayx" rev-parse HEAD)" != "$pin" ] && ok "git: refusal changed nothing" || nok "git: refusal changed nothing"
+    OUT="$(rf --yes update krbrelayx)"; assert_has "git: update --yes succeeds" 'Updated: 1'
+    [ "$(git -C "$T/Desktop/Tools/krbrelayx" rev-parse HEAD)" = "$pin" ] && ok "git: checked out exactly the pinned commit" || nok "git: checked out exactly the pinned commit"
+    OUT="$(rf outdated --all krbrelayx)"; assert_has "git: re-check reports current" 'krbrelayx +git .*current'
+    echo "local edit" >> "$T/Desktop/Tools/krbrelayx/README.md"; git -C "$T/Desktop/Tools/krbrelayx" checkout -q --detach "$pin"~1 2>/dev/null
+    OUT="$(rf --yes update krbrelayx)";  assert_has "git: a clone with local changes is left alone" 'local changes'
+  else skip "git: could not reach github.com"; fi
+
+  if command -v pipx >/dev/null 2>&1 && env HOME="$T" PIPX_HOME="$T/.local/pipx" PIPX_BIN_DIR="$T/.local/bin" pipx install -q holehe==1.60 >/dev/null 2>&1; then
+    OUT="$(env PIPX_HOME="$T/.local/pipx" PIPX_BIN_DIR="$T/.local/bin" HOME="$T" XDG_CONFIG_HOME="$T/.config" NO_TUI=1 bash "$RF" --no-color outdated holehe </dev/null 2>&1)"
+    assert_has "pipx: an old PyPI package is reported outdated" 'Holehe +pipx .*1\.60.*outdated'
+    OUT="$(env PIPX_HOME="$T/.local/pipx" PIPX_BIN_DIR="$T/.local/bin" HOME="$T" XDG_CONFIG_HOME="$T/.config" NO_TUI=1 bash "$RF" --no-color --yes update holehe </dev/null 2>&1)"
+    assert_has "pipx: update --yes succeeds" 'Updated: 1'
+  else skip "pipx: could not install the old test package"; fi
+
+  if [ -n "${RF_TEST_GO:-}" ] && command -v go >/dev/null 2>&1; then
+    env HOME="$T" GOPATH="$T/go" GOCACHE="$T/.cache/go" GOMODCACHE="$T/go/pkg/mod" go install github.com/rverton/webanalyze/cmd/webanalyze@v0.4.5 >/dev/null 2>&1
+    OUT="$(rf outdated webanalyze)"; assert_has "go: an old build is reported outdated" 'webanalyze +go .*outdated'
+    OUT="$(rf --yes update webanalyze)"; assert_has "go: update --yes succeeds" 'Updated: 1'
+  else skip "go: set RF_TEST_GO=1 to include the (slow) Go build test"; fi
+
+  OUT="$(rf pins check)"; [ $? -eq 0 ] && ok "pins check: every pinned URL/commit/version still resolves" || nok "pins check" "$(grep -E "GONE|unpinned|CHANGED|Some pins" <<<"$OUT")"
+  OUT="$(bash ci/pins-verify.sh 2>&1)"; [ $? -eq 0 ] && ok "pins-verify: $OUT" || nok "pins-verify" "$OUT"
+}
+
+case "$GROUP" in
+  static)  static_tests ;;
+  cli)     cli_tests ;;
+  ui)      ui_tests ;;
+  network) network_tests ;;
+  all)     static_tests; cli_tests; ui_tests; [ -n "${RF_TEST_NETWORK:-}" ] && network_tests ;;
+  *) echo "usage: $0 [static|cli|ui|network|all]"; exit 2 ;;
+esac
+
+echo; echo "────────────────────────────────────────"
+echo "passed: $PASS   failed: $FAIL"
+if [ "$FAIL" -gt 0 ]; then printf '  - %s\n' "${FAILED[@]}"; exit 1; fi
+exit 0
