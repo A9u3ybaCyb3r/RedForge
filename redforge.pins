@@ -70,7 +70,6 @@ git https://github.com/peass-ng/PEASS-ng.git 8cae1aea553a4b60a34ffaeb1c5068b3037
 git https://github.com/mzet-/linux-exploit-suggester.git ac83741d8fd315ad5b3aae0cb3c32a715edee76a
 git https://github.com/GhostPack/Seatbelt 392171df84472591d4eae7ebd5b1cdc96ba91377
 git https://github.com/itm4n/PrivescCheck.git a3a75f67a3b2e1a1f1c971dd6cd25104ca906d3f
-git https://github.com/RhinoSecurityLabs/pacu.git 7dd34aa0856b2a964763a70be9dc9d78abc08a81
 git https://github.com/ticarpi/jwt_tool.git 3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b
 git https://github.com/s0md3v/XSStrike.git ab27955d367432f944d8f29897e09c15356e76f7
 git https://github.com/V-E-O/rdp2tcp 0a54991e669e8636b129a60e9ff5baa2fc91d1af
@@ -123,3 +122,12 @@ dl https://github.com/SpecterOps/bloodhound-cli/releases/latest/download/bloodho
 dl https://github.com/g0h4n/RustHound-CE/releases/latest/download/rusthound-ce-Linux-gnu-arm64.tar.gz https://github.com/g0h4n/RustHound-CE/releases/download/v2.5.53/rusthound-ce-Linux-gnu-arm64.tar.gz 57f86ce4e195b0de1d830997b88f73d2eeeb98d3e70f78e4a4b303a6afeb8b0a
 gh jpillora/chisel linux_arm64\.gz https://github.com/jpillora/chisel/releases/download/v1.12.0/chisel_1.12.0_linux_arm64.gz 2ec6152cd2c74fe0146d4d79e4e7aa174521368c56e433d55e023a92ea404ec3
 gh nicocha30/ligolo-ng proxy_[^"]*_linux_arm64\.tar\.gz https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_proxy_0.9.3_linux_arm64.tar.gz 01a5971507d78072b3b1a204bdd80218e547a75e3d5372d1f23bbd12e9e0f6c8
+
+git https://github.com/Pennyw0rth/NetExec b78e4a5c0913b4649e1d1c779fbdeffc92b2fd48
+git https://github.com/login-securite/DonPAPI 4f01e2b893d3dfbc327b68797943cc2f00c5dd94
+
+# ── dev toolchains (./redforge toolchain) ──
+dl https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+dl https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-unknown-linux-gnu/rustup-init 62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+dl https://nim-lang.org/download/nim-2.4.4-linux_x64.tar.xz https://nim-lang.org/download/nim-2.4.4-linux_x64.tar.xz 8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
+dl https://nim-lang.org/download/nim-2.4.4-linux_arm64.tar.xz https://nim-lang.org/download/nim-2.4.4-linux_arm64.tar.xz b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b

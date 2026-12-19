@@ -11,12 +11,15 @@ nothing extra to install to run it (the Python tools it installs bring their
 own python3, which Kali and Parrot ship by default).
 
 Beyond tool installs it can also run the first-run setup for a fresh VM or
-physical machine (works on both Kali and Parrot), set up
+physical machine (works on both Kali and Parrot), upgrade Kali/Parrot safely
+(`upgrade` — shows removals, kernel and Python changes before anything runs),
+set up the dev toolchains offensive work needs (pipx, Go, Rust with a Windows
+target, Nim with Windows-API and Linux packages), set up
 Docker or Podman, install two side-by-side Impacket versions, and replace the
 default `kali`/`parrot` account with your own sudo user and hostname.
 
 It is the single tool for the whole post-install workflow: tool installs, first-run
-setup (`newvm`), the Exegol-style shell setup (`shell`), user/hostname flow
+setup (`newvm`), the zsh setup with selectable prompt styles and themes (`shell`), user/hostname flow
 (`identity`) and system fixes (`fix`).
 
 A companion [`DOCUMENTATION.md`](./DOCUMENTATION.md) walks through the
@@ -64,16 +67,24 @@ what v3 added) for anyone extending it.
 ./redforge outdated [--all] [target…] # which installed tools are behind apt / PyPI / git pins / Go (read-only)
 ./redforge update [target…]          # update what `outdated` finds (shows the plan first; --yes skips the prompt)
 ./redforge state [list|sync|path]    # the install state file behind `outdated`
+./redforge upgrade [--check]         # upgrade Kali/Parrot: preflight → plan → ask → full-upgrade → cleanup → reboot check
+./redforge toolchain [status]        # pipx, Go, Rust, Nim: versions, health, shell PATH
+./redforge toolchain all             # set up all four (Rust + Windows target, Nim + both package sets)
+./redforge toolchain pipx [setup|upgrade|repair|install <app>]
+./redforge toolchain rust [setup|windows|update|verify]
+./redforge toolchain nim  [setup|windows|linux|add <pkg>|update|verify]
+./redforge toolchain shell           # one managed PATH block in ~/.zshrc and ~/.bashrc
 ./redforge --plain                   # numbered menus instead of arrow-key menus
 ./redforge maintenance [sub]        # update | upgrade | autoremove | fixbroken | all
 ./redforge vm-tools                 # hypervisor guest tools for the detected VM
 ./redforge mirror                   # fastest Kali mirror speedtest + sources rewrite (on confirm)
 ./redforge container [docker|podman|both]   # install a container engine + compose
 ./redforge identity [init|rename|cleanup|hostname [name]|status]   # new sudo user + hostname
-./redforge fix <item>               # signkey | timezone | keyboard | upgrade | vm | brokenxfce | peas | vscode | grub
+./redforge fix <item>               # signkey | timezone | keyboard | upgrade | headers | vm | brokenxfce | peas | vscode | grub
 ./redforge enable-root              # opt-in, gated root login (Kali)
 
-./redforge shell                    # set up the Exegol-style zsh environment
+./redforge shell                    # zsh setup: pick a prompt style + colors with a live preview
+./redforge shell styles             # see every prompt style and theme rendered
 ./redforge shell restore            # roll ~/.zshrc back to a pre-change backup
 ```
 
@@ -89,68 +100,13 @@ what v3 added) for anyone extending it.
 `./redforge --dry-run install-all`, to preview every command before it
 touches the system.
 
-**Interactive menu keys:** a number opens a category · `/name` searches for a
-tool · `N` new VM setup · `M` maintenance · `F` fix missing · `G` guest tools ·
-`=` mirror speedtest · `E` enable root · `C` Docker/Podman · `I` identity ·
-`A` install everything · `S` shell · `R` restore zshrc · `D` doctor · `?` help ·
-`Q` quit. The menu shows live install counts per category and a status badge
-(with versions where relevant) next to every tool, so you always know what a
-run will change before confirming. The tool scan runs once and is cached;
-only the tool you just installed is re-checked.
-
-### What `doctor` and the header check
-
-- **Kali / Parrot:** detected from `/etc/os-release` (by `ID`, falling back to
-  `ID_LIKE`/name), shown with its version. Any other distro gets a warning but
-  the script still runs.
-- **Containers:** Docker and Podman — installed? version? usable? A `docker`
-  command that is really the `podman-docker` shim is reported as such rather
-  than as a second engine. It also notes if RedForge itself is running inside
-  a container.
-
-### New VM setup (`newvm`, menu `N`)
-
-The full fix-all bundle, working on both distros. Kali-only steps (archive signing
-key, `kali-undercover`, LightDM theme, the SSH wide-compat config, the spike pin) are
-skipped on Parrot with a note. In order, it: fixes apt sources (Kali, with a backup),
-updates apt, then applies the system fixes (hushlogin, `xhost` for root, GRUB
-`mitigations=off`, smb.conf SMBv1, `binfmt_misc`, nmap NSE scripts), installs
-dev and everyday packages, rockyou and Go/pipx paths, silences the PC speaker,
-sets up a container engine, Chrome, Ghidra, VS Code and
-gowitness/httprobe/assetfinder/waybackrust, installs the tools in `NEWVM_TOOLS`
-(including both Impacket builds, NetExec, Remmina, xfreerdp3, masscan and Naabu),
-then **your personal toolset** (below), then hypervisor guest tools — or, on
-bare metal, the hardware setup. Python 2/pip2 is intentionally skipped.
-
-Before it starts it asks `Proceed?` and shows what will change; `--yes` skips the
-questions and takes each default. On **bare metal** the risky changes (GRUB
-`mitigations=off`, sleep/lock settings, SMBv1, legacy SSH algorithms,
-`/etc/fstab`, the NVIDIA driver) default to *no* — see [Bare metal](#bare-metal-physical-machines).
-Downloads are checksum-verified ([Pinned & verified downloads](#pinned--verified-downloads)),
-and the run ends with a summary and a log in `~/redforge-logs/`. Preview everything first
-with `./redforge --dry-run newvm`.
-
-#### Personal toolset
-
-After the base `newvm` bundle, RedForge asks (default yes, skippable with
-`n`) whether to also install your personal toolset: the baseline kit you want
-on every machine. It ships with a built-in default (`DEFAULT_MY_TOOLSET` in the
-script); your own list lives in `~/.config/redforge/toolset.conf` (one tool
-key per line) and overrides it, so changing your kit never means editing the
-script. It goes through the normal `install_tool`/`TOOL_CHECK` machinery, so
-already-installed entries are skipped.
-
-- **Change it:** *My toolset* → *Modify my toolset* (arrows + space to tick any
-  tool in the catalog, enter to save), or `./redforge my-toolset add|remove <tool>`.
-  `my-toolset reset` goes back to the default.
-- **Per-engagement extras:** *My toolset* → *Engagement install* (or
-  `./redforge my-toolset extras`) installs your main toolset first, then shows
-  a checklist of everything else that isn't installed yet. Ticked extras are
-  installed for this engagement only, unless you answer *yes* to adding them to
-  your saved toolset.
-
-In non-interactive runs (`--dry-run`, piped output, cron) the toolset installs
-without asking.
+The menu is grouped the way you work: **Setup** (new VM, your toolset) ·
+**Tools by category** (live installed/total counts) · **Keep current** (upgrade
+Kali/Parrot, check and update outdated tools) · **Dev toolchains** (pipx · Go ·
+Rust · Nim) · **System & more** (maintenance, shell, doctor, uninstall, help).
+Every tool row has a status badge, so you see what a run will change before you
+confirm. The tool scan runs once and is cached; only the tool you just installed
+is re-checked.
 
 #### Arrow-key menus
 
@@ -160,7 +116,15 @@ uninstalls the highlighted tool, **/** searches, **Esc** goes back (and quits on
 the main screen).
 Menu items are chosen with the arrows and Enter only — there are no letter
 shortcuts. Without a TTY (pipes, cron, CI) or with `--plain` / `NO_TUI=1` you get
-the original numbered menus, which do use letters.
+the numbered menus, which do use letters: a number opens a category, `/name`
+searches, `N` new VM, `T` toolset, `O`/`P` outdated/update tools, `K` upgrade
+Kali/Parrot, `V` preview the upgrade, `L` toolchain status, `M` maintenance, `Q` quit.
+
+Output uses one symbol per meaning everywhere: `✔` done, `▲` warning, `✖` error,
+`○` already installed / skipped, `›` a step, `━━` a new stage. Long steps show a
+spinner with the elapsed time and the newest line the command printed (apt's
+*Unpacking …*, git, pipx), so a slow step never looks frozen; a failed step shows
+its last 40 lines of output (the full output is in the run log).
 
 #### Keeping tools current (`outdated`, state file)
 
@@ -188,6 +152,57 @@ refreshed. Updates follow `redforge.pins` — run `./redforge pins update` to mo
 the pins first, or add `--latest` to ignore them. Without a terminal, `update`
 only applies changes when you pass `--yes`. In the menu, *Update outdated
 tools* lists what's outdated with everything ticked so you can untick what to skip.
+
+#### Upgrading Kali / Parrot (`upgrade`)
+
+Both are rolling Debian derivatives that are meant to be upgraded with
+`full-upgrade` (plain `upgrade` holds back anything needing a new dependency or a
+removal). `./redforge upgrade` does it in stages and shows you the plan first:
+
+1. **Preflight** — free disk space, the repo entry (`kali-rolling`, or Parrot's
+   repo), held packages, and an interrupted dpkg run (finished first with
+   `dpkg --configure -a`).
+2. **Refresh** — `apt-get update`. On Kali a missing/expired archive key is
+   re-installed (fingerprint-checked) and the update retried.
+3. **Plan** — from a simulated `full-upgrade`: how many upgrades and new
+   packages, **every package that would be removed** (listed in red), the
+   download size, a new kernel, and a Python minor-version change.
+4. **Ask** — `y` to go ahead; if anything gets removed you must type `yes`.
+   Without a terminal it refuses unless you pass `--yes`.
+5. **Apply** — `full-upgrade` (your changed config files are kept), `autoremove
+   --purge`, `autoclean`, and `linux-headers` for the newest kernel so DKMS
+   modules (guest additions, Wi-Fi, NVIDIA) rebuild.
+6. **After** — if Python moved to a new version, pipx apps whose virtualenv broke
+   are reinstalled; then it tells you whether a reboot is needed (and for which
+   packages) and how many old kernels are left.
+
+`./redforge upgrade --check` stops after the plan and changes nothing.
+`--no-refresh` skips `apt-get update`. If an upgrade stops part-way, run
+`./redforge maintenance fixbroken` and then `upgrade` again — it continues where
+it stopped.
+
+#### Dev toolchains (`toolchain`)
+
+`./redforge toolchain` shows versions and health; each one is set up per user,
+from pinned downloads, and **test-built** after install, so "installed" means "it
+compiles":
+
+| Toolchain | What you get | Where |
+|---|---|---|
+| **pipx** | pipx + argcomplete from apt, `~/.local/bin` on PATH, `pipx <Tab>` completion in zsh and bash. `upgrade` = `pipx upgrade-all`; `repair` finds apps whose virtualenv points at a Python that no longer exists (what happens after Kali/Parrot move to a new Python) and reinstalls just those; `install <app>` takes a PyPI name or `git+https://…` | `~/.local/share/pipx` |
+| **Go** | `golang-go` from apt; the real `go install` directory (`$GOBIN`, else `$(go env GOPATH)/bin`) on PATH | as Go reports it |
+| **Rust** | rustup + stable from the sha256-pinned `rustup-init` (apt's `rustc` is left alone; rustup's comes first in new shells). `windows` adds `x86_64-pc-windows-gnu` and `mingw-w64` and test-builds a Windows `.exe` | `~/.cargo`, `~/.rustup` |
+| **Nim** | The pinned upstream Nim build (same version on Kali and Parrot), nimble, gcc and `mingw-w64` for `nim c -d:mingw`. Then two package sets — **Windows:** `winim` (Win32/COM/CLR API), `ptr_math`, `nimcrypto`, `zippy`, `puppy`; **Linux:** `cligen`, `jsony`, `regex`, `nimcrypto`, `zippy`, `puppy`. `add <pkg>` installs any other nimble package. A test build compiles a Linux binary and a winim Windows `.exe` | `~/.local/share/nim`, `~/.nimble` |
+
+Override the package sets with `REDFORGE_NIM_WINDOWS` / `REDFORGE_NIM_LINUX`
+(space-separated names). In the menu, *Packages for Windows…* / *for Linux…* open
+a checklist with every missing package ticked.
+
+**Shell PATH.** Everything above goes on PATH through one managed block in
+`~/.zshrc` and `~/.bashrc`, between `# >>> redforge paths >>>` and
+`# <<< redforge paths <<<`. Re-running rewrites only that block, nothing else in
+the file is touched, and the file is backed up first (`~/.zshrc.bak.<time>` —
+`./redforge shell restore` can roll it back). New VM setup writes it too.
 
 ### Bare metal (physical machines)
 
@@ -255,6 +270,13 @@ stages (the guided option picks the right one for whoever is logged in):
 3. `identity cleanup` — as your new user: delete the temp admin, set your
    password, print a summary.
 
+Because it's a **rename** (`usermod -l`, `usermod -m -d`, `groupmod -n`) and
+not a new account, you keep the same UID and GID, every group (`sudo`,
+`wireshark`, `docker`…), every file, your login shell, and your `~/.zshrc` —
+so run `./redforge shell` first and your new user already has the prompt you
+picked. Before renaming it warns about auto-login settings and sudoers rules
+that still name the old user.
+
 `identity hostname <name>` changes only the hostname. Snapshot the VM first.
 
 ### Impacket — two versions side by side
@@ -292,31 +314,97 @@ catalog unless `newvm` installs them; stale or niche tools were pruned.
 
 Examples: `./redforge install ad impacket_stable`, `./redforge install recon nmap`.
 
-## `shell` — the Exegol-style terminal setup
+## `shell` — prompt styles, color themes and extras
 
-`./redforge shell` configures zsh with:
+`./redforge shell` always sets up zsh with **zsh-autosuggestions** (ghost-text
+from your history), **zsh-syntax-highlighting**, **fzf** (Ctrl+R history,
+Ctrl+T files) and **tuned history** (50k entries, shared, deduped). Then it
+opens a three-step arrow-key picker. Every screen shows a **live preview**
+rendered by zsh itself, so what you see is exactly what your terminal will
+draw — once for a normal prompt, once with a venv active, the last command
+failed, a VPN up and a target set:
 
-- **zsh-autosuggestions** — ghost-text suggests a full past command as you type
-- **zsh-syntax-highlighting** — commands turn green/red as valid/invalid while you type
-- **fzf** — Ctrl+R fuzzy history search, Ctrl+T fuzzy file search
-- **Tuned history** — 50k entries, shared across terminals, deduped, saved immediately
-- **An Exegol-inspired two-line prompt** with a live Python venv indicator:
+1. **Prompt style**
 
-  ```
-  ┌──(you💀hostname)-[~/engagements/acme]
-  └─$
-  ```
+   | Style | Looks like |
+   |---|---|
+   | `classic` (default) | `┌──(you💀host)-[~/path]` / `└─$` — venv shown in the frame |
+   | `exegol` | `[Dec 18, 2026 - 21:05:12 (EST)] host ~/path $` — timestamp on every prompt |
+   | `hud` | `┌─[21:05:12]─[vpn 10.10.14.7]─[target 10.129.2.5]─[.venv]` / `└─(you💀host)─[~/path]─[✘ 1]─$` |
+   | `minimal` | `~/path ❯` … `✘ 1 host 21:05` on the right |
+   | `powerline` | solid segments `user💀host  path  venv  ✘ 1` in the theme's colors (arrows need a Powerline font — Fira Code and Hack have them; otherwise RedForge installs `fonts-powerline`) |
+   | `starship` | [Starship](https://starship.rs) from apt: in any RedForge theme (generated config: user💀host, path, git, venv, duration, status, time) or one of Starship's own presets (tokyo-night, gruvbox-rainbow, pastel-powerline, catppuccin-powerline, bracketed-segments, plain-text-symbols, no-nerd-font) |
 
-Everything it writes into `~/.zshrc` is wrapped in matched
-`# redforge-<name>-start` / `-end` marker comments. Re-running
-`./redforge shell` always finds and replaces its own blocks cleanly instead
-of appending duplicates, so it's safe to run repeatedly (e.g. after a script
-update) — it will offer to refresh if it detects an existing setup.
+2. **Color theme** — high-contrast palettes for a dark terminal:
+
+   | Theme | Colors |
+   |---|---|
+   | `kali-red` (default) | red frame, green user and host — the current Kali look |
+   | `matrix` | green on black: dim frame, bright user, pale path, yellow venv, white typed commands; installs a pure-black QTerminal scheme (`RedForge-Matrix`) |
+   | `red-team` | bright red frame, white user and path, red host |
+   | `blue-team` | electric blue frame, white user, cyan host |
+   | `purple-team` | red user, blue host, violet frame |
+   | `cyberpunk` | neon magenta, cyan and yellow |
+   | `blood` | crimson frame, white user, orange accents |
+   | `ghost` | white and grey; red only for errors |
+   | `dracula`, `tokyo-night` | the popular editor palettes |
+
+   With Starship this screen lists the RedForge themes first, then Starship's
+   own presets.
+
+   **Typing colors (Exegol-style highlighting).** Each theme also sets
+   zsh-syntax-highlighting and the autosuggestion "shadow": a known command,
+   alias or builtin is highlighted as you type; `sudo`/`nice`-style
+   precommands are underlined; the command after `|`, `&&` or `;` is
+   highlighted like the first; flags, paths that exist (underlined) and
+   quoted strings each get their own color; an unknown command turns **red**
+   (red is used only for errors — a test enforces that no theme colors
+   commands, flags or separators red); the suggestion from your history
+   appears dimmed after the cursor (→ or End accepts it). Flags are colored
+   by shape (`-x`, `--xyz`), not checked against the tool. The previews show
+   a typed command in these colors.
+3. **Extras** (checkboxes):
+   - **helpers** (on by default) — `myip`, `tunip`, `settarget`/`unsettarget`
+     (`$TARGET`, shown by the HUD prompt), `serve [port]` (web server here),
+     `listen [port]` (rlwrap + nc listener)
+   - **zoxide** — `z eng` jumps to folders you use often
+   - **eza + bat** — `ls`/`ll`/`la`/`lt` with colors, git status and tree view; `bat` for reading files
+   - **atuin** — Ctrl+R over a local SQLite history with time, folder and exit
+     code of every command (sync stays off unless you register)
+
+Then a summary with the preview, one confirmation, and it's applied. Esc on any
+screen goes back one step.
+
+```bash
+./redforge shell                       # the picker
+./redforge shell styles                # every style and theme, rendered, nothing changed
+./redforge shell --style hud --theme tokyo-night --extras helpers,zoxide
+./redforge shell --style starship --theme matrix      # Starship in a RedForge theme
+./redforge shell --style starship --preset gruvbox-rainbow
+./redforge shell restore               # roll ~/.zshrc back
+```
+
+The choice is saved to `~/.config/redforge/shell.conf`, so re-running starts
+on what you have. Everything written to `~/.zshrc` sits between
+`# redforge-<name>-start` / `-end` markers (`history-tuning`, `prompt`,
+`extras`) and is replaced — never stacked — on every run. Blocks written by
+older versions of the script (`# pimpmypentest-…` / `# pentestkit-…`, and the
+earlier `redforge-exegol-prompt`) are found and replaced too. After writing,
+the file is checked with `zsh -n`; if it doesn't parse, the backup is put back.
 
 Every run backs up `~/.zshrc` first, to `~/.zshrc.bak.<timestamp>`.
 `./redforge shell restore` lists those backups (newest first) and restores
 whichever one you pick — and snapshots the current file before doing so, so
-a restore is never a one-way trip either.
+a restore is never a one-way trip either. Starship's previous
+`~/.config/starship.toml` is backed up the same way.
+
+**Seeing Starship and Powerline before choosing:** if Starship isn't
+installed, or no font has the Powerline arrows / Nerd Font icons, `shell
+styles` and the picker offer to install `starship`, `fonts-powerline` and
+`fonts-nerd-symbols` (apt) so the previews draw properly — even in `--dry-run`,
+because that doesn't touch `~/.zshrc`. Fonts are detected by glyph
+(`fc-list :charset=…`), not by name. If Starship isn't in the distro's repos,
+RedForge says so and keeps the Classic prompt.
 
 ### Known issue this script now works around: prompt gets silently overridden on Parrot
 
@@ -345,7 +433,7 @@ it re-runs on every render, not just at shell startup. Kali's default
 `~/.zshrc` never calls `prompt adam1` in the first place, so there's no hook
 to conflict with there.
 
-**Fix:** the `exegol-prompt` block now starts with:
+**Fix:** every prompt block starts with:
 
 ```zsh
 autoload -Uz promptinit && promptinit   # guarantee the `prompt` command exists
@@ -379,7 +467,13 @@ exactly what decides whether that tool's installer actually runs.
   affected tool's own `install_<tool>` function handles it individually.
 - `~/Desktop/Tools/` is where anything transferable lands (git clones,
   downloaded binaries, Windows payload scripts), organized into per-tool
-  subfolders, for easy drag-and-drop off the VM.
+  subfolders, for easy drag-and-drop off the VM. Set `REDFORGE_TOOLS_DIR` to
+  use another folder (for example on a machine without a Desktop).
+- Go tools are looked for where `go install` really puts them (`$GOBIN`, else
+  `$(go env GOPATH)/bin`), not a hard-coded `~/go/bin`. While it runs, RedForge
+  also adds `~/.local/bin`, that Go directory, `~/.cargo/bin` and Nim's folders
+  to its own PATH, so a tool installed a minute ago is found before you open a
+  new shell.
 - The script never runs destructive operations without an explicit
   confirmation prompt (category/tool installs before `install-all`, changing
   the default shell, overwriting legacy `.zshrc` blocks, etc.).
@@ -430,16 +524,33 @@ ci/run-tests.sh static     # bash -n, ShellCheck (zero warnings), pins-lint, cat
 ci/run-tests.sh cli        # every command in --dry-run, every category, state file, my-toolset, error handling
 ci/run-tests.sh ui         # the arrow-key menus, driven through a real pseudo-terminal
 RF_TEST_NETWORK=1 ci/run-tests.sh network   # real git/pipx/(Go) updates in a temp HOME, pins check + pins-verify
+RF_TEST_NETWORK=1 RF_TEST_TOOLCHAINS=1 ci/run-tests.sh network   # + real Nim and Rust installs and Linux/Windows test builds
 ```
 
 | Group | What it proves |
 |---|---|
 | **static** | Syntax, ShellCheck at warning level is clean, `redforge.pins` is well-formed, and the catalog is consistent (`ci/catalog_check.py`: every tool has a description, check and installer, lives in exactly one category, and is referenced correctly by the newvm/toolset bundles and the docs). The catalog check is itself tested against a deliberately broken copy. |
-| **cli** | `version`/`help`/`doctor`/`list`/`search`, typo suggestions, bad input rejected, a dry-run of `newvm`, `my-toolset`, `install-all` and every category with no runtime errors and no install target touched, the saved toolset (`add`/`remove`/`reset`), the state file format, and `update`/`outdated` argument handling. |
-| **ui** | Menus render, arrows move/wrap/jump, the old letter shortcuts do nothing, Enter/Esc navigate and remember position, ticking tools works, the terminal is restored on Esc and Ctrl-C, a 16-row terminal scrolls, and piped input falls back to the numbered menu. |
-| **network** | An old git clone, pipx package and Go build are each reported outdated and then brought to the pinned/latest version; a non-terminal `update` without `--yes` refuses and changes nothing; clones with local changes are left alone; plus `pins check` and `ci/pins-verify.sh`. |
+| **cli** | `version`/`help`/`doctor`/`list`/`search`, typo suggestions, bad input rejected, a dry-run of `newvm`, `my-toolset`, `install-all` and every category with no runtime errors and no install target touched, the saved toolset (`add`/`remove`/`reset`), the state file format, and `update`/`outdated` argument handling; `toolchain` status and a dry-run of `toolchain all` that touches nothing; the shell PATH block really written in the sandbox (existing lines kept, one block, backup, idempotent, loads in bash and zsh without errors); `upgrade --check` preview and the non-terminal refusal; `shell styles` renders, bad styles/themes/extras are rejected, a dry-run writes nothing, and a real write replaces legacy blocks, keeps other lines, saves `shell.conf` and loads in zsh. |
+| **ui** | Menus render, arrows move/wrap/jump, the old letter shortcuts do nothing, Enter/Esc navigate and remember position, ticking tools works, the terminal is restored on Esc and Ctrl-C, a 16-row terminal scrolls, piped input falls back to the numbered menu, the main menu has the upgrade and toolchain entries, the toolchain menu and its Nim package picker open and close, and the shell picker re-renders its live preview as you move (style → theme → extras, Esc steps back). |
+| **network** | An old git clone, pipx package and Go build are each reported outdated and then brought to the pinned/latest version; a non-terminal `update` without `--yes` refuses and changes nothing; clones with local changes are left alone; plus `pins check` and `ci/pins-verify.sh`. With `RF_TEST_TOOLCHAINS=1`: Nim and Rust really install and test-build a Linux binary and a Windows `.exe`. |
 
 `.github/workflows/ci.yml` runs **static** and then **cli + ui** inside `kalilinux/kali-rolling` (and `parrotsec/core`, currently non-blocking) on every push and pull request. The **network** group runs weekly and on demand, because upstream links and files rot while nobody pushes — a red weekly run usually means an upstream moved, not that your commit broke something; review it, then `./redforge pins update <filter>`.
+
+`ci/container-e2e.sh` is the full end-to-end run in a disposable Kali or Parrot
+container: the whole test suite, then the identity flow for real (the default
+user builds the shell → `init` → `rename` → `cleanup`, then it checks the new
+user kept UID, groups, sudo, files, zsh and the prompt), then Starship and every
+shell extra installed for real:
+
+```bash
+docker run --rm --cap-add SYS_ADMIN -v "$PWD":/rf:ro kalilinux/kali-rolling bash /rf/ci/container-e2e.sh kali
+docker run --rm --cap-add SYS_ADMIN -v "$PWD":/rf:ro parrotsec/core:latest  bash /rf/ci/container-e2e.sh parrot
+```
+
+`SYS_ADMIN` is only used to unmount Docker's bind-mounted `/etc/hosts` and
+`/etc/hostname` and set the container's own hostname, so the identity step
+edits real files as it would on a VM (`hostnamectl` is replaced by a tiny
+stand-in, since containers have no systemd).
 
 `ci/pins-lint.sh` is offline and also fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`.
 

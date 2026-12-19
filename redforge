@@ -17,7 +17,7 @@
 set -uo pipefail
 ORIG_ARGS=("$@")
 
-VERSION="3.1.0"
+VERSION="3.3.2"
 # Display name — change this one line to rename the tool in every
 # screen. Command examples follow the actual file name you run.
 APP_NAME="RedForge"
@@ -29,7 +29,25 @@ DRY_RUN=false
 # access, organized into subfolders by use case (windows-bins,
 # shells, windows-scripts, and a per-tool folder for anything cloned
 # from git — see each install_<key> function for its exact subfolder).
-TOOLS_DIR="$HOME/Desktop/Tools"
+TOOLS_DIR="${REDFORGE_TOOLS_DIR:-$HOME/Desktop/Tools}"
+
+# Where `go install` really puts binaries: $GOBIN, else the first $GOPATH entry + /bin,
+# else ~/go/bin. Asking go itself also honours `go env -w` settings.
+go_bin_dir() {
+  local gb="" gp=""
+  if command -v go >/dev/null 2>&1; then gb="$(go env GOBIN 2>/dev/null)"; gp="$(go env GOPATH 2>/dev/null)"; fi
+  [ -n "$gb" ] || gb="${GOBIN:-}"
+  [ -n "$gp" ] || gp="${GOPATH:-$HOME/go}"
+  echo "${gb:-${gp%%:*}/bin}"
+}
+GO_BIN="$(go_bin_dir)"
+NIM_HOME="$HOME/.local/share/nim"
+# Per-user install locations go on THIS process's PATH (appended, so system tools still win),
+# so a tool installed a minute ago is found even before you open a new shell.
+for _d in "$HOME/.local/bin" "$GO_BIN" "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.nimble/bin" "$NIM_HOME/current/bin"; do
+  case ":$PATH:" in *":$_d:"*) ;; *) PATH="$PATH:$_d" ;; esac
+done
+export PATH; unset _d
 
 # ── Colors ──────────────────────────────────────────────────────
 GREEN=$'\033[38;5;78m'      # Blue Steel palette: bright, readable tones
@@ -109,11 +127,28 @@ apt_wait_lock() {
   return 0
 }
 
-info()  { echo -e "${GREEN}[+]${NC} $1"; rf_log "[+] $1"; }
-warn()  { echo -e "${YELLOW}[!]${NC} $1"; rf_log "[!] $1"; }
-error() { echo -e "${RED}[x]${NC} $1"; rf_log "[x] $1"; }
-step()  { echo -e "${CYAN}[*]${NC} $1"; rf_log "[*] $1"; }
-skip()  { echo -e "${DIM}[=]${NC} $1 — already installed, skipping"; }
+# Output vocabulary — one glyph per meaning, used everywhere:
+#   ✔ done   ▲ warning   ✖ error   › step   ○ skipped   ━━ section
+info()  { echo -e "  ${GREEN}✔${NC} $1"; rf_log "[+] $1"; }
+warn()  { echo -e "  ${YELLOW}▲${NC} $1"; rf_log "[!] $1"; }
+error() { echo -e "  ${RED}✖${NC} $1"; rf_log "[x] $1"; }
+step()  { echo -e "${CYAN}${BOLD}›${NC} ${BOLD}$1${NC}"; rf_log "[*] $1"; }
+skip()  { echo -e "  ${DIM}○ $1 — already installed${NC}"; }
+note()  { echo -e "    ${DIM}$1${NC}"; }
+# section <title>  — a full-width heading that separates the stages of a run
+section() {
+  local w; w="$(tput cols 2>/dev/null || echo 80)"; [ "$w" -gt 90 ] && w=90
+  local rest=$(( w - ${#1} - 5 )); [ "$rest" -lt 3 ] && rest=3
+  echo -e "\n${BRAND}${BOLD}━━ $1 $(printf '━%.0s' $(seq 1 "$rest"))${NC}"
+  rf_log "== $1"
+}
+# kv <ok|warn|bad|info> <label> <detail>  — one aligned status row
+kv() {
+  local m
+  case "$1" in ok) m="${GREEN}✔${NC}" ;; warn) m="${YELLOW}▲${NC}" ;; bad) m="${RED}✖${NC}" ;; *) m="${DIM}•${NC}" ;; esac
+  printf '  %b %-14s %b\n' "$m" "$2" "$3"
+}
+fmt_dur() { local t="$1"; if [ "$t" -ge 60 ]; then echo "$((t / 60))m$((t % 60))s"; else echo "${t}s"; fi; }
 
 # Rows for the renderer are \x1f-separated so descriptions can contain | or :
 _US=$'\x1f'
@@ -293,41 +328,38 @@ ${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  
   if [ "$DRY_RUN" = true ]; then
     echo -e "  ${YELLOW}● DRY RUN — no commands will actually execute${NC}"
   fi
-  echo -e "  ${DIM}Tip: run 'sudo apt update && sudo apt upgrade' yourself first — this script won't.${NC}"
+  echo -e "  ${DIM}Tip: keep the OS current with ${NC}./${APP_CMD} upgrade${DIM} — tools with ${NC}./${APP_CMD} update"
   echo ""
 }
 
 # ── Spinner + run_step ──────────────────────────────────────────
 spinner() {
-  local pid="$1" msg="$2"
-  # Non-interactive output (piped/redirected): skip the animation and
-  # the cursor hide/show, just wait and report the result once —
-  # otherwise a log fills with carriage-return spinner frames.
+  local pid="$1" msg="$2" log="${3:-}" t0=$SECONDS rc el
+  # Non-interactive output (piped/redirected): no animation, one result line.
   if [ ! -t 1 ]; then
-    wait "$pid"; local rc=$?
-    if [ "$rc" -eq 0 ]; then
-      echo "${GREEN}[+]${NC} ${msg} — done"
-    else
-      echo "${RED}[x]${NC} ${msg} — failed"
-    fi
+    wait "$pid"; rc=$?; el=$((SECONDS - t0))
+    if [ "$rc" -eq 0 ]; then echo "  ${GREEN}✔${NC} ${msg} ${DIM}($(fmt_dur "$el"))${NC}"
+    else echo "  ${RED}✖${NC} ${msg} — failed ${DIM}($(fmt_dur "$el"))${NC}"; fi
     return "$rc"
   fi
-  local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
-  local i=0
+  local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏' i=0 w last="" room shown
+  w="$(tput cols 2>/dev/null || echo 80)"
   tput civis 2>/dev/null || true
   while kill -0 "$pid" 2>/dev/null; do
-    i=$(( (i + 1) % ${#frames} ))
-    printf "\r${CYAN}[%s]${NC} %s" "${frames:$i:1}" "$msg"
+    i=$(( (i + 1) % ${#frames} )); el=$((SECONDS - t0))
+    # every half second, show the newest line the step printed (apt's "Unpacking …", git, pipx…)
+    if [ -n "$log" ] && [ $((i % 5)) -eq 0 ] && [ -s "$log" ]; then
+      last="$(tail -c 600 "$log" 2>/dev/null | tr '\r' '\n' | sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e '/^[[:space:]]*$/d' | tail -n1)"
+    fi
+    room=$(( w - ${#msg} - 14 )); shown=""
+    [ "$room" -gt 8 ] && [ -n "$last" ] && shown="  ${last:0:$room}"
+    printf "\r\033[K  ${CYAN}%s${NC} %s ${DIM}%s%s${NC}" "${frames:$i:1}" "$msg" "$(fmt_dur "$el")" "$shown"
     sleep 0.1
   done
   tput cnorm 2>/dev/null || true
-  wait "$pid"
-  local rc=$?
-  if [ $rc -eq 0 ]; then
-    printf "\r${GREEN}[+]${NC} %s — done      \n" "$msg"
-  else
-    printf "\r${RED}[x]${NC} %s — failed     \n" "$msg"
-  fi
+  wait "$pid"; rc=$?; el=$((SECONDS - t0))
+  if [ $rc -eq 0 ]; then printf "\r\033[K  ${GREEN}✔${NC} %s ${DIM}(%s)${NC}\n" "$msg" "$(fmt_dur "$el")"
+  else printf "\r\033[K  ${RED}✖${NC} %s — failed ${DIM}(%s)${NC}\n" "$msg" "$(fmt_dur "$el")"; fi
   return $rc
 }
 
@@ -337,13 +369,13 @@ run_step() {
   logfile="$(mktemp)"
   ( "$@" > "$logfile" 2>&1 ) &
   local pid=$!
-  spinner "$pid" "$msg"
+  spinner "$pid" "$msg" "$logfile"
   local rc=$?
   rf_log_open
   if [ $rc -ne 0 ]; then
-    echo -e "${RED}--- output from failed step ---${NC}"
-    cat "$logfile"
-    echo -e "${RED}-------------------------------${NC}"
+    echo -e "    ${RED}┌─ output of the failed step (last 40 lines) ───────────${NC}"
+    tail -n 40 "$logfile" | sed "s/^/    ${RED}│${NC} /"
+    echo -e "    ${RED}└────────────────────────────────────────────────────────${NC}"
     RUN_FAILED+=("$msg")
     rf_log "[$(date +%T)] FAIL  $msg"; rf_log "$(cat "$logfile")"; rf_log "-----"
   else
@@ -464,6 +496,9 @@ ensure_sudo() {
     _SUDO_OK=1
     return 0
   fi
+  # Passwordless sudo already works: nothing to cache. (sudo -v would still ask for a password
+  # when the user also matches a normal rule such as the default %sudo line — sudoers verifypw=all.)
+  if sudo -n true 2>/dev/null; then _SUDO_OK=1; return 0; fi
   step "Caching sudo credentials up front (some installs need root, and the prompt is hidden once the spinner starts)..."
   if sudo -v; then
     _SUDO_OK=1
@@ -1043,7 +1078,8 @@ TOOL_CHECK[netexec]="pipx:netexec"
 install_netexec() {
   is_installed_pipx netexec && { skip "NetExec"; return 0; }
   check_tool pipx pipx
-  dry_or_run "Installing NetExec via pipx" pipx install netexec
+  # NetExec is not on PyPI ('pipx install netexec' finds nothing) — install the pinned GitHub commit
+  dry_or_run "Installing NetExec via pipx" pipx install "$(rf_git_spec https://github.com/Pennyw0rth/NetExec)"
 }
 
 TOOL_NAME[sccmsecrets]="SCCMSecrets.py"
@@ -1146,9 +1182,9 @@ install_coercer() {
 
 TOOL_NAME[kerbrute]="Kerbrute"
 TOOL_DESC[kerbrute]="Fast Kerberos pre-auth username enumeration and password spraying — no lockout-triggering LDAP/SMB binds."
-TOOL_CHECK[kerbrute]="cmd:kerbrute file:$HOME/go/bin/kerbrute"
+TOOL_CHECK[kerbrute]="cmd:kerbrute file:$GO_BIN/kerbrute"
 install_kerbrute() {
-  if is_installed_cmd kerbrute || is_installed_file "$HOME/go/bin/kerbrute"; then
+  if is_installed_cmd kerbrute || is_installed_file "$GO_BIN/kerbrute"; then
     skip "Kerbrute"
     return 0
   fi
@@ -1162,7 +1198,7 @@ TOOL_DESC[enum4linux_ng]="Modernized SMB/AD enumeration (users, groups, shares, 
 TOOL_CHECK[enum4linux_ng]="apt:enum4linux-ng"
 install_enum4linux_ng() {
   is_installed_apt enum4linux-ng && { skip "enum4linux-ng"; return 0; }
-  apt_install enum4linux-ng "pipx install enum4linux-ng  (https://github.com/cddmp/enum4linux-ng)"
+  apt_install enum4linux-ng "pipx install git+https://github.com/cddmp/enum4linux-ng  (not on PyPI)"
 }
 
 TOOL_NAME[sharphound]="SharpHound"
@@ -1452,9 +1488,9 @@ install_ligolo_ng() {
 # which check_tool already handles on its own.
 TOOL_NAME[naabu]="Naabu"
 TOOL_DESC[naabu]="Fast Go-based port scanner from ProjectDiscovery — built for chaining into other recon tools."
-TOOL_CHECK[naabu]="cmd:naabu file:$HOME/go/bin/naabu"
+TOOL_CHECK[naabu]="cmd:naabu file:$GO_BIN/naabu"
 install_naabu() {
-  if is_installed_cmd naabu || is_installed_file "$HOME/go/bin/naabu"; then
+  if is_installed_cmd naabu || is_installed_file "$GO_BIN/naabu"; then
     skip "Naabu"
     return 0
   fi
@@ -1695,14 +1731,13 @@ install_aws_cli() {
 
 TOOL_NAME[pacu]="Pacu"
 TOOL_DESC[pacu]="AWS exploitation framework (Rhino Security Labs) — enumeration, privesc, persistence, and exfil modules against an AWS account."
-TOOL_CHECK[pacu]="file:$TOOLS_DIR/pacu/.git"
+TOOL_CHECK[pacu]="pipx:pacu cmd:pacu"
 install_pacu() {
-  is_installed_file "$TOOLS_DIR/pacu/.git" && { skip "Pacu"; return 0; }
-  check_tool git git
-  ensure_dir "$TOOLS_DIR"
-  dry_or_run "Cloning Pacu" rf_clone --quiet https://github.com/RhinoSecurityLabs/pacu.git "$TOOLS_DIR/pacu" || return 1
-  dry_or_run "Running Pacu's install.sh (sets up its own venv)" bash -c "cd '$TOOLS_DIR/pacu' && sh install.sh"
-  info "Requires the AWS CLI tool's credentials (or its own 'set_keys') — launch with: cd $TOOLS_DIR/pacu && sh pacu.sh"
+  is_installed_pipx pacu && { skip "Pacu"; return 0; }
+  check_tool pipx pipx
+  # upstream dropped install.sh; Pacu is published on PyPI
+  dry_or_run "Installing Pacu via pipx" pipx install pacu
+  info "Requires the AWS CLI tool's credentials (or its own 'set_keys') — launch with: pacu"
 }
 
 # ── Phishing ──────────────────────────────────────────────────
@@ -1920,6 +1955,8 @@ TOOL_CHECK[ghunt]="pipx:ghunt"
 install_ghunt() {
   is_installed_pipx ghunt && { skip "GHunt"; return 0; }
   check_tool pipx pipx
+  # GHunt pins pillow 10.x, which has no wheel for new Pythons and compiles from source
+  tc_apt_need build-essential python3-dev libjpeg-dev zlib1g-dev
   dry_or_run "Installing GHunt via pipx" pipx install ghunt
   info "Run 'ghunt login' once to authenticate before using its lookup commands."
 }
@@ -1929,7 +1966,7 @@ TOOL_DESC[metagoofil]="Harvests public documents (pdf/doc/xls/etc.) from a domai
 TOOL_CHECK[metagoofil]="apt:metagoofil"
 install_metagoofil() {
   is_installed_apt metagoofil && { skip "Metagoofil"; return 0; }
-  apt_install metagoofil "pipx install metagoofil  (https://github.com/opsdisk/metagoofil)"
+  apt_install metagoofil "git clone https://github.com/opsdisk/metagoofil && pip install -r metagoofil/requirements.txt  (not on PyPI)"
 }
 
 TOOL_NAME[holehe]="Holehe"
@@ -1982,9 +2019,9 @@ TOOL_DESC[httpx]="Fast HTTP probing (ProjectDiscovery) — tech detection, statu
 # Kali/Parrot package the command as httpx-toolkit (the plain 'httpx' apt
 # name collides with the Python httpx HTTP library) — both the binary name
 # and the apt package differ from upstream, so check and install by hand.
-TOOL_CHECK[httpx]="apt:httpx-toolkit cmd:httpx-toolkit file:$HOME/go/bin/httpx"
+TOOL_CHECK[httpx]="apt:httpx-toolkit cmd:httpx-toolkit file:$GO_BIN/httpx"
 install_httpx() {
-  if is_installed_cmd httpx-toolkit || is_installed_apt httpx-toolkit || [ -x "$HOME/go/bin/httpx" ]; then
+  if is_installed_cmd httpx-toolkit || is_installed_apt httpx-toolkit || [ -x "$GO_BIN/httpx" ]; then
     skip "httpx (ProjectDiscovery)"
     return 0
   fi
@@ -2091,9 +2128,9 @@ install_bbot() {
 
 TOOL_NAME[subfinder]="subfinder"
 TOOL_DESC[subfinder]="Fast passive subdomain enumeration from ProjectDiscovery — pulls from dozens of sources, chains into httpx/nuclei."
-TOOL_CHECK[subfinder]="cmd:subfinder file:$HOME/go/bin/subfinder"
+TOOL_CHECK[subfinder]="cmd:subfinder file:$GO_BIN/subfinder"
 install_subfinder() {
-  if is_installed_cmd subfinder || is_installed_file "$HOME/go/bin/subfinder"; then skip "subfinder"; return 0; fi
+  if is_installed_cmd subfinder || is_installed_file "$GO_BIN/subfinder"; then skip "subfinder"; return 0; fi
   check_tool go golang-go
   dry_or_run "Installing subfinder via go install" go install "$(rf_go_spec github.com/projectdiscovery/subfinder/v2/cmd/subfinder)"
   go_path_to_zshrc
@@ -2102,9 +2139,9 @@ install_subfinder() {
 # ── Web App Pentesting (additions) ─────────────────────────────
 TOOL_NAME[webanalyze]="webanalyze"
 TOOL_DESC[webanalyze]="Wappalyzer fingerprinting at scale (Go) — crawl and tech-ID many hosts quickly."
-TOOL_CHECK[webanalyze]="cmd:webanalyze file:$HOME/go/bin/webanalyze"
+TOOL_CHECK[webanalyze]="cmd:webanalyze file:$GO_BIN/webanalyze"
 install_webanalyze() {
-  if is_installed_cmd webanalyze || is_installed_file "$HOME/go/bin/webanalyze"; then skip "webanalyze"; return 0; fi
+  if is_installed_cmd webanalyze || is_installed_file "$GO_BIN/webanalyze"; then skip "webanalyze"; return 0; fi
   check_tool go golang-go
   dry_or_run "Installing webanalyze via go install" go install "$(rf_go_spec github.com/rverton/webanalyze/cmd/webanalyze)"
   go_path_to_zshrc
@@ -2255,7 +2292,9 @@ install_donpapi() {
   is_installed_pipx donpapi && { skip "DonPAPI"; return 0; }
   is_installed_cmd donpapi && { skip "DonPAPI"; return 0; }
   check_tool pipx pipx
-  dry_or_run "Installing DonPAPI via pipx" pipx install donpapi
+  # PyPI's donpapi 2.0.1 needs dploot<3 → lxml 4.9.3, which can't build on Python 3.13+;
+  # the pinned GitHub commit uses dploot 3.x (prebuilt lxml wheels)
+  dry_or_run "Installing DonPAPI via pipx" pipx install "$(rf_git_spec https://github.com/login-securite/DonPAPI)"
 }
 
 TOOL_NAME[hekatomb]="HEKATOMB"
@@ -2533,7 +2572,7 @@ install_nessus() {
 }
 
 # ═════════════════════════════════════════════════════════════════
-# SHELL SETUP — Exegol-style zsh
+# SHELL SETUP — zsh, plugins, prompt styles
 #
 # Writes managed blocks into ~/.zshrc, each wrapped in
 # "# redforge-<name>-start" / "# redforge-<name>-end" markers so re-running
@@ -2550,84 +2589,853 @@ preflight_shell() {
   check_pkg zsh-syntax-highlighting
 }
 
-# Already-installed check for the shell setup — looks for the managed
-# prompt block's marker rather than re-checking every individual piece
-# (packages/history/etc.), since that marker is only ever written once
-# the whole setup has completed successfully.
-is_shell_configured() {
-  local file="$1"
-  [ -f "$file" ] && grep -qF "# redforge-exegol-prompt-start" "$file"
+# ═════════════════════════════════════════════════════════════════
+# PROMPT STYLES, COLOR THEMES AND SHELL EXTRAS
+#
+# Every style is plain zsh (no framework, no plugin manager) except
+# Starship, which is one binary. A choice is saved in
+# ~/.config/redforge/shell.conf and written to ~/.zshrc as the managed
+# block "# redforge-prompt-start … end" (extras: "redforge-extras").
+# Previews are rendered by zsh itself (print -P), so what the picker
+# shows is exactly what your terminal will draw.
+# ═════════════════════════════════════════════════════════════════
+SHELL_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/redforge/shell.conf"
+PROMPT_STYLES=(classic exegol hud minimal powerline starship)
+declare -A PROMPT_STYLE_LABEL=(
+  [classic]="Classic — two-line skull frame (default)"
+  [exegol]="Exegol — timestamp on every prompt"
+  [hud]="Pentest HUD — time, tun0 IP, target, exit code"
+  [minimal]="Minimal — one line, details on the right"
+  [powerline]="Powerline — colored blocks (needs a Powerline/Nerd font)"
+  [starship]="Starship — modern prompt engine with presets"
+)
+declare -A PROMPT_STYLE_DESC=(
+  [classic]="What you have today: ┌──(user💀host)-[path] / └─\$ with the Python venv shown live in the frame. Plain zsh."
+  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command line in your scrollback and logs carries a timestamp — handy for matching actions to client logs in a report."
+  [hud]="Built for engagements: clock, your tun0 VPN IP (HTB/OSCP/client VPN), the current target (settarget 10.10.10.5), venv, and the last exit code when it failed."
+  [minimal]="Short and quiet: path and ❯ on the left; failed exit code and clock on the right. Leaves the whole line for long commands."
+  [powerline]="Solid colored segments with arrow separators: user💀host, path, venv, and a red ✘ segment when a command fails. The arrows need the Powerline glyphs — RedForge installs fonts-powerline for them."
+  [starship]="A fast Rust prompt (apt package). Use any RedForge color theme, or one of Starship's presets (Tokyo Night, Gruvbox Rainbow…). Shows git, venv, command duration and status. If it isn't installed, RedForge offers to install it so you can see it."
+)
+PROMPT_THEMES=(kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night)
+# theme → 10 colors (zsh names or 256-color numbers):
+#   frame user host path accent skull error | powerline: segment-1 bg, segment-1 text, segment-2 bg
+# Picked for contrast on a dark terminal: bright, saturated foregrounds; dark segment backgrounds.
+declare -A PROMPT_THEME_COLORS=(
+  [kali-red]="red green green white yellow red red 160 231 236"
+  [matrix]="28 46 157 194 226 46 196 46 16 22"
+  [red-team]="196 231 196 231 214 196 196 124 231 234"
+  [blue-team]="33 231 45 231 226 45 196 25 231 17"
+  [purple-team]="99 196 45 231 226 201 196 54 231 234"
+  [cyberpunk]="201 51 226 231 46 201 196 51 16 53"
+  [blood]="160 231 196 231 208 160 196 88 231 234"
+  [ghost]="245 231 231 231 250 250 196 252 16 236"
+  [dracula]="141 84 212 231 228 203 203 141 16 236"
+  [tokyo-night]="111 149 176 231 222 204 204 111 16 236"
+)
+declare -A PROMPT_THEME_DESC=(
+  [kali-red]="Red frame, green user and host — the current Kali look (default)."
+  [matrix]="Green on black: dim frame, bright user, pale path, yellow venv, red errors; what you type is white. Comes with a pure-black terminal scheme."
+  [red-team]="Bright red frame, white user and path, red host. High contrast."
+  [blue-team]="Electric blue frame, white user, cyan host, white path."
+  [purple-team]="Red user, blue host on a violet frame — red and blue together."
+  [cyberpunk]="Neon: magenta frame, cyan user, yellow host."
+  [blood]="Dark crimson frame, white user, orange accents."
+  [ghost]="White and grey only; red appears only for errors. Calm for long sessions."
+  [dracula]="Purple frame, green user, pink host — Dracula palette."
+  [tokyo-night]="Blue frame, green user, magenta host — Tokyo Night."
+)
+# "redforge" = a Starship config generated from the RedForge theme you pick; the rest are Starship's own presets
+STARSHIP_PRESETS=(redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font)
+SHELL_EXTRAS=(helpers zoxide eza atuin)
+declare -A SHELL_EXTRA_LABEL=(
+  [helpers]="Pentest helpers — myip, tunip, settarget, serve, listen"
+  [zoxide]="zoxide — 'z proj' jumps to folders you use often"
+  [eza]="eza + bat — ls with colors/icons/git status, bat for syntax-highlighted files"
+  [atuin]="atuin — searchable history with time, folder and exit code (local only)"
+)
+declare -A SHELL_EXTRA_DESC=(
+  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
+  [zoxide]="Learns the folders you cd into; 'z eng' jumps to ~/engagements/acme. Plain cd is untouched."
+  [eza]="ls/ll/la/lt become eza (folders first, git status, tree view); bat (batcat on Debian) for reading files with highlighting. cat is not replaced."
+  [atuin]="Replaces Ctrl+R with a full-screen search over a SQLite history that records when, where and with what exit code each command ran. Sync is off unless you register. Up-arrow keeps its normal behaviour."
+)
+declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin")
+PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+
+shell_conf_load() {
+  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+  [ -r "$SHELL_CONF" ] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    v="${v%\"}"; v="${v#\"}"
+    case "$k" in
+      STYLE)    [[ " ${PROMPT_STYLES[*]} " == *" $v "* ]] && PROMPT_STYLE="$v" ;;
+      THEME)    [ -n "${PROMPT_THEME_COLORS[$v]:-}" ] && PROMPT_THEME="$v" ;;
+      STARSHIP) [[ " ${STARSHIP_PRESETS[*]} " == *" $v "* ]] && STARSHIP_PRESET="$v" ;;
+      EXTRAS)   SHELL_EXTRAS_ON="$(for e in $v; do [ -n "${SHELL_EXTRA_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_EXTRAS_ON="${SHELL_EXTRAS_ON% }" ;;
+    esac
+  done < "$SHELL_CONF"
+}
+shell_conf_save() {
+  [ "$DRY_RUN" = true ] && return 0
+  mkdir -p "${SHELL_CONF%/*}"
+  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" > "$SHELL_CONF"
 }
 
-# Shown before installing on a shell that doesn't have this configured
-# yet, so the user knows what they're opting into before it touches
-# ~/.zshrc.
-shell_preview() {
-  echo -e "${CYAN}This will set up:${NC}"
-  echo -e "  ${GREEN}•${NC} zsh-autosuggestions — ghost-text suggests a full past command as you type"
-  echo -e "  ${GREEN}•${NC} zsh-syntax-highlighting — commands turn green/red as valid/invalid while you type"
-  echo -e "  ${GREEN}•${NC} fzf — Ctrl+R fuzzy history search, Ctrl+T fuzzy file search"
-  echo -e "  ${GREEN}•${NC} Tuned history — 50k entries, shared across terminals, deduped, saved immediately"
-  echo -e "  ${GREEN}•${NC} An Exegol-inspired two-line prompt with a live Python venv indicator"
-  echo ""
-  echo -e "${DIM}Example — after you've run a full netexec command once, typing 'netexec' again:${NC}"
-  echo ""
-  echo -e "  ${RED}┌──(${GREEN}you${RED}💀${GREEN}$(hostname)${RED})-[${NC}~/engagements/acme${RED}]${NC}"
-  echo -e "  ${RED}└─\$${NC} netexec ${DIM}smb 192.168.19.10 -u 'user1' -p 'password1' --shares${NC}"
-  echo -e "        ${DIM}^-- ghosted in gray; press -> or End to accept it${NC}"
-  echo ""
-  echo -e "${DIM}With a Python venv active, the top separator shows it live:${NC}"
-  echo -e "  ${RED}┌─${YELLOW}.venv${RED}─(${GREEN}you${RED}💀${GREEN}$(hostname)${RED})-[${NC}~/engagements/acme${RED}]${NC}"
-  echo ""
-  echo -e "${DIM}Note: it only ghosts commands you've already run at least once — nothing to${NC}"
-  echo -e "${DIM}suggest on a brand-new command until history has it.${NC}"
-  echo ""
+# Colors for what you TYPE (zsh-syntax-highlighting + the autosuggestion "shadow"), per theme.
+# A known command/alias/builtin, sudo-style precommands, the command after | && ;, flags, paths
+# that exist, quoted strings and unknown commands each get their own color.
+# prompt_hl_styles <theme>  → lines "style-key=value"; key "ghost" is the autosuggestion color.
+prompt_hl_styles() {
+  local c; read -r -a c <<<"${PROMPT_THEME_COLORS[${1:-kali-red}]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  local cmd="fg=${c[1]},bold" opt="fg=${c[2]}" path="fg=${c[3]},underline" str="fg=${c[4]}" sep="fg=${c[0]},bold" ghost="fg=244"
+  case "$1" in
+    matrix)  cmd="fg=231,bold"; opt="fg=121"; path="fg=194,underline"; str="fg=229"; sep="fg=226,bold"; ghost="fg=65" ;;
+    ghost)   cmd="fg=231,bold"; opt="fg=250"; path="fg=255,underline"; str="fg=252"; sep="fg=245,bold"; ghost="fg=246" ;;
+    # red means "error" while typing: themes with a red frame or host keep commands, flags and
+    # separators out of red (blue separators like Kali's own default, peach flags)
+    kali-red)    sep="fg=blue,bold" ;;
+    red-team)    opt="fg=223"; sep="fg=39,bold" ;;
+    blood)       opt="fg=223"; sep="fg=39,bold" ;;
+    purple-team) cmd="fg=45,bold"; opt="fg=141" ;;
+  esac
+  local k
+  for k in command alias builtin function hashed-command arg0 suffix-alias global-alias autodirectory; do echo "$k=$cmd"; done
+  echo "precommand=${cmd},underline"
+  echo "reserved-word=${sep}"
+  echo "commandseparator=${sep}"
+  echo "redirection=${sep}"
+  echo "unknown-token=fg=196,bold"
+  echo "single-hyphen-option=$opt"
+  echo "double-hyphen-option=$opt"
+  echo "path=$path"
+  echo "path_prefix=underline"
+  echo "path_pathseparator="
+  echo "path_prefix_pathseparator="
+  for k in single-quoted-argument double-quoted-argument dollar-quoted-argument; do echo "$k=$str"; done
+  echo "globbing=${sep}"
+  echo "history-expansion=${sep}"
+  echo "comment=fg=242"
+  echo "default=none"
+  echo "bracket-error=fg=196,bold"
+  echo "ghost=$ghost"
 }
 
-# Every chunk this writes into ~/.zshrc is wrapped in a
-# "# redforge-<name>-start" / "# redforge-<name>-end" pair (old markers migrate).
-# replace_block() deletes any existing copy of that block (if the
-# start marker is found) and appends the fresh version handed to it
-# on stdin — safe to re-run any time a block's content changes.
-replace_block() {
-  local file="$1" name="$2"
-  local start="# redforge-${name}-start"
-  local end="# redforge-${name}-end"
+# zsh code that applies those styles (works whether the plugin is sourced before or after)
+prompt_hl_code() {
+  local line k v
+  echo "# what you type: highlighting + autosuggestion color for theme '$1'"
+  echo "typeset -gA ZSH_HIGHLIGHT_STYLES"
+  echo "ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)"
+  while IFS= read -r line; do
+    k="${line%%=*}"; v="${line#*=}"
+    if [ "$k" = ghost ]; then echo "ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='$v'"
+    else echo "ZSH_HIGHLIGHT_STYLES[$k]='$v'"; fi
+  done < <(prompt_hl_styles "$1")
+}
 
-  if grep -qF "$start" "$file"; then
-    step "Refreshing existing '${name}' block in $(basename "$file")..."
-    sed -i "\|${start}|,\|${end}|d" "$file"
+# The same styles as prompt escapes, for the preview: rf_hl_esc <style>  e.g. "fg=231,bold" → %F{231}%B
+rf_hl_esc() {
+  local out="" part IFS=,
+  for part in $1; do
+    case "$part" in fg=*) out+="%F{${part#fg=}}" ;; bg=*) out+="%K{${part#bg=}}" ;; bold) out+="%B" ;; underline) out+="%U" ;; esac
+  done
+  printf '%s' "$out"
+}
+# A typed command line in the theme's highlight colors (prompt escapes): idle = a command with its
+# autosuggestion shadow; busy = sudo + a typo + flags + an existing path + a pipe into a second command.
+prompt_hl_sample() {
+  declare -A H=(); local line
+  while IFS= read -r line; do H[${line%%=*}]="${line#*=}"; done < <(prompt_hl_styles "$1")
+  local R='%f%k%b%u' hc ho hp hq hg hs hpre hbad
+  hc="$(rf_hl_esc "${H[command]}")";   ho="$(rf_hl_esc "${H[single-hyphen-option]}")"
+  hp="$(rf_hl_esc "${H[path]}")";      hq="$(rf_hl_esc "${H[single-quoted-argument]}")"
+  hg="$(rf_hl_esc "${H[ghost]}")";     hs="$(rf_hl_esc "${H[commandseparator]}")"
+  hpre="$(rf_hl_esc "${H[precommand]}")"; hbad="$(rf_hl_esc "${H[unknown-token]}")"
+  if [ "${2:-idle}" = busy ]; then
+    printf '%s' "${hpre}sudo${R} ${hbad}nmapp${R} ${ho}-sV${R} ${ho}-iL${R} ${hp}/etc/hosts${R} ${hs}|${R} ${hc}grep${R} ${ho}-i${R} ${hq}'dc01'${R}"
+  else
+    printf '%s' "${hc}nxc${R} smb 10.129.2.5 ${ho}-u${R} ${hq}'svc_sql'${R}${hg} -p 'Summer2026!' --shares${R}"
   fi
+}
 
-  # stdin -> file (caller pipes a heredoc in)
-  cat >> "$file"
+# prompt_code <style> <theme>  — the zsh code for one style in one theme
+prompt_code() {
+  local style="$1" theme="$2" c
+  read -r -a c <<<"${PROMPT_THEME_COLORS[$theme]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  cat <<EOF
+# style: $style · theme: $theme   (change with: ./$APP_CMD shell)
+# Debian/Parrot's default ~/.zshrc runs 'promptinit; prompt adam1', whose precmd hook would
+# overwrite PROMPT before every render — 'prompt off' removes it (no-op on Kali).
+autoload -Uz promptinit && promptinit
+prompt off 2>/dev/null
+setopt PROMPT_SUBST
+export VIRTUAL_ENV_DISABLE_PROMPT=1   # the prompt shows the venv itself; avoid "(venv)" twice
+typeset -g RF_FR='${c[0]}' RF_US='${c[1]}' RF_HO='${c[2]}' RF_PA='${c[3]}' RF_AC='${c[4]}' RF_SY='${c[5]}' RF_ER='${c[6]}'
+typeset -g RF_ABG='${c[7]}' RF_AFG='${c[8]}' RF_BBG='${c[9]}'
+RPROMPT=''
+rf_venv() { [[ -n \${VIRTUAL_ENV:-} ]] && print -rn -- "\${VIRTUAL_ENV:t}"; }
+# first IPv4 of tun0 (OpenVPN) or the first wg*/tun* interface — empty when no VPN is up
+rf_tunip() {
+  [[ -n \${RF_FAKE_TUN:-} ]] && { print -rn -- "\$RF_FAKE_TUN"; return; }
+  local a; a=\$(ip -4 -o addr show 2>/dev/null | awk '\$2 ~ /^(tun|wg)/ {split(\$4, s, "/"); print s[1]; exit}')
+  print -rn -- "\$a"
+}
+EOF
+  prompt_hl_code "$theme"
+  case "$style" in
+    classic) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "─%F{$RF_AC}%B$v%b%F{$RF_FR}─" || print -rn -- "──"; }
+PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]
+%F{$RF_FR}└─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    exegol) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}($v)%f "; }
+PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %F{$RF_HO}%B%m%b%f $(rf_seg_venv)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    hud) cat <<'EOF'
+settarget()   { export TARGET="$1"; }
+unsettarget() { unset TARGET; }
+rf_seg_hud() {
+  local s="" t v; t=$(rf_tunip); v=$(rf_venv)
+  [[ -n $t ]] && s+="─[%F{$RF_US}vpn $t%F{$RF_FR}]"
+  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget $TARGET%b%F{$RF_FR}]"
+  [[ -n $v ]] && s+="─[%F{$RF_AC}$v%F{$RF_FR}]"
+  print -rn -- "$s"
+}
+PROMPT='%F{$RF_FR}┌─[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]$(rf_seg_hud)
+%F{$RF_FR}└─(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})─[%F{$RF_PA}%~%F{$RF_FR}]%(?..─[%F{$RF_ER}✘ %?%F{$RF_FR}])─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    minimal) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}$v%f "; }
+PROMPT='$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
+RPROMPT='%(?..%F{$RF_ER}✘ %? %f)%F{$RF_FR}%m %F{$RF_AC}%D{%H:%M}%f'
+EOF
+    ;;
+    powerline) cat <<'EOF'
+# segments: user💀host │ path │ venv │ ✘ status — each separator takes the previous segment's color
+rf_powerline() {
+  local rc=$? out="" prev="" v; v=$(rf_venv)
+  rf_pl() {  # bg fg text
+    [[ -n $prev ]] && out+="%K{$1}%F{$prev}"
+    out+="%K{$1}%F{$2} $3 "; prev=$1
+  }
+  rf_pl "$RF_ABG" "$RF_AFG" "%B%n💀%m%b"
+  rf_pl "$RF_BBG" "$RF_PA" "%B%~%b"
+  [[ -n $v ]] && rf_pl "$RF_AC" 16 "%B$v%b"
+  (( rc )) && rf_pl "$RF_ER" 231 "%B✘ $rc%b"
+  print -rn -- "$out%k%F{$prev}%f"
+}
+PROMPT='$(rf_powerline)
+%(?.%F{$RF_US}.%F{$RF_ER})%B%(#.#.❯)%b%f '
+EOF
+    ;;
+    starship) cat <<'EOF'
+command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"
+EOF
+    ;;
+  esac
+}
+
+# prompt_render <style> <theme> <scenario>  — the prompt as your terminal will draw it
+#   scenarios: idle (nothing special) · busy (venv active, last command failed, VPN up, target set)
+declare -A _RF_PREVIEW=()
+prompt_render() {
+  local style="$1" theme="$2" scen="${3:-idle}" key="$1|$2|${3:-idle}|${STARSHIP_PRESET}" out code
+  [ -n "${_RF_PREVIEW[$key]:-}" ] && { printf '%s' "${_RF_PREVIEW[$key]}"; return; }
+  if [ "$style" = starship ]; then
+    out="$(starship_render "$scen" "$theme")"
+    command -v zsh >/dev/null 2>&1 && command -v starship >/dev/null 2>&1 && out+="$(RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c 'print -nP -- "$RF_SAMPLE"' 2>/dev/null)"
+  elif ! command -v zsh >/dev/null 2>&1; then
+    out="(zsh isn't installed yet — it is installed when you apply)"
+  else
+    code="$(prompt_code "$style" "$theme")"
+    out="$(cd "$HOME" 2>/dev/null && TERM=xterm-256color RF_CODE="$code" RF_SCEN="$scen" RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c '
+      emulate -L zsh; eval "$RF_CODE"
+      local rc=0 l r
+      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
+      l=$( (exit $rc); print -P -- "$PROMPT"); r=$( (exit $rc); print -P -- "$RPROMPT")
+      l+=$(print -nP -- "$RF_SAMPLE")
+      [[ -n $RPROMPT ]] && l+="   ${r}"
+      print -r -- "$l"' 2>/dev/null)"
+  fi
+  _RF_PREVIEW[$key]="$out"
+  printf '%s' "$out"
+}
+
+# A Starship config in the colors of a RedForge theme: two lines, user💀host │ path │ git │ venv │ duration │ ✘ status … time
+starship_theme_toml() {
+  local c; read -r -a c <<<"${PROMPT_THEME_COLORS[${1:-kali-red}]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  local fr="${c[0]}" us="${c[1]}" pa="${c[3]}" ac="${c[4]}" er="${c[6]}" abg="${c[7]}" afg="${c[8]}" bbg="${c[9]}"
+  cat <<EOF
+# RedForge theme '${1:-kali-red}' for Starship — regenerate with: ./${APP_CMD} shell
+add_newline = true
+format = """
+[ ](bg:$abg)\$username[💀](bold fg:$afg bg:$abg)\$hostname[](fg:$abg bg:$bbg)\$directory[](fg:$bbg)\
+\$git_branch\$git_status\$python\$cmd_duration\$status\$fill\$time
+\$character"""
+
+[username]
+show_always = true
+style_user = "bold fg:$afg bg:$abg"
+style_root = "bold fg:231 bg:196"
+format = "[\$user](\$style)"
+
+[hostname]
+ssh_only = false
+style = "bold fg:$afg bg:$abg"
+format = "[\$hostname ](\$style)"
+
+[directory]
+style = "bold fg:$pa bg:$bbg"
+format = "[ \$path ](\$style)[\$read_only](bold fg:$er bg:$bbg)"
+truncation_length = 4
+truncation_symbol = "…/"
+read_only = "🔒 "
+
+[git_branch]
+symbol = "⎇ "
+style = "bold fg:$ac"
+format = " [\$symbol\$branch](\$style)"
+
+[git_status]
+style = "bold fg:$er"
+format = "[ \$all_status\$ahead_behind](\$style)"
+
+[python]
+style = "bold fg:$ac"
+format = " [(\$virtualenv)](\$style)"
+detect_extensions = []
+detect_files = []
+
+[cmd_duration]
+min_time = 2000
+style = "fg:$ac"
+format = " [⏱ \$duration](\$style)"
+
+[status]
+disabled = false
+style = "bold fg:$er"
+format = " [✘ \$status](\$style)"
+
+[fill]
+symbol = " "
+
+[time]
+disabled = false
+time_format = "%H:%M:%S"
+style = "fg:$fr"
+format = "[\$time](\$style)"
+
+[character]
+success_symbol = "[❯](bold fg:$us)"
+error_symbol = "[❯](bold fg:$er)"
+EOF
+}
+
+# starship_config <preset> <theme>  — the config text for a preset ("redforge" = from the theme)
+starship_config() {
+  if [ "$1" = redforge ]; then starship_theme_toml "$2"; else starship preset "$1" 2>/dev/null; fi
+}
+
+starship_render() {
+  local scen="$1" theme="${2:-$PROMPT_THEME}" tmp out
+  if ! command -v starship >/dev/null 2>&1; then
+    echo "(Starship isn't installed — RedForge offers to install it so this preview can be drawn)"; return
+  fi
+  tmp="$(mktemp)"
+  starship_config "$STARSHIP_PRESET" "$theme" > "$tmp"
+  if [ "$scen" = busy ]; then
+    mkdir -p /tmp/engagements/acme 2>/dev/null
+    out="$(cd /tmp/engagements/acme && VIRTUAL_ENV="$HOME/.venv" STARSHIP_CONFIG="$tmp" STARSHIP_SHELL="" starship prompt --status 1 --cmd-duration 4200 --terminal-width 100 2>/dev/null)"
+  else
+    out="$(cd "$HOME" && STARSHIP_CONFIG="$tmp" STARSHIP_SHELL="" starship prompt --status 0 --terminal-width 100 2>/dev/null)"
+  fi
+  rm -f "$tmp"
+  printf '%s' "$out" | sed '/^[[:space:]]*$/d'
+}
+
+# Starship and the Powerline/Nerd glyph fonts are needed to SEE those styles; offer them (apt).
+# Asked even in --dry-run: installing them doesn't touch ~/.zshrc. Returns 1 if still missing.
+rf_font_has() { command -v fc-list >/dev/null 2>&1 && [ -n "$(fc-list ":charset=$1" 2>/dev/null | head -1)" ]; }
+rf_has_glyph_font() { rf_font_has e0b0; }   # Powerline arrows
+rf_has_nerd_font()  { rf_font_has e606; }   # a Nerd-only glyph (Seti-UI); Font Awesome or Material Icons alone do not count
+shell_preview_deps() {  # <starship|powerline>
+  local need=() a
+  [ "$1" = starship ] && ! command -v starship >/dev/null 2>&1 && need+=(starship)
+  rf_has_glyph_font || need+=(fonts-powerline)
+  [ "$1" = starship ] && ! rf_has_nerd_font && need+=(fonts-nerd-symbols)
+  [ "${#need[@]}" -gt 0 ] || return 0
+  if [ "${ASSUME_YES:-false}" != true ]; then
+    [ -t 0 ] || { note "To preview this style install: sudo apt install ${need[*]}"; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} To show ${1^} properly, install ${need[*]} (apt; your ~/.zshrc is not changed)? [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && return 1
+  fi
+  local DRY_RUN=false
+  tc_apt_need "${need[@]}"
+  fc-cache -f >/dev/null 2>&1 || true
+  [ "$1" != starship ] || command -v starship >/dev/null 2>&1
+}
+
+# The picker header runs in a subshell, so fill the preview cache first (keeps ↑↓ instant)
+prompt_warm() {  # <style|theme|starship> <values...>
+  local kind="$1" v; shift
+  for v in "$@"; do
+    case "$kind" in
+      style)    prompt_render "$v" "$PROMPT_THEME" idle >/dev/null; prompt_render "$v" "$PROMPT_THEME" busy >/dev/null ;;
+      theme)    prompt_render "$PROMPT_STYLE" "$v" idle >/dev/null; prompt_render "$PROMPT_STYLE" "$v" busy >/dev/null ;;
+      starship) STARSHIP_PRESET="${v%%:*}"; prompt_render starship "${v#*:}" idle >/dev/null; prompt_render starship "${v#*:}" busy >/dev/null ;;
+    esac
+  done
+}
+
+# Header for the pickers: a framed live preview of the highlighted choice
+_RF_PV_STYLE=""; _RF_PV_THEME=""
+ui_header_prompt_preview() {
+  local style="$_RF_PV_STYLE" theme="$_RF_PV_THEME" v="${UI_VAL[$UI_CUR]:-}"
+  case "$UI_PICKER" in
+    style)    style="$v" ;;
+    theme)    theme="$v" ;;
+    starship) STARSHIP_PRESET="${v%%:*}"; theme="${v#*:}" ;;
+  esac
+  echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}shell prompt — live preview${NC}"
+  echo -e "  ${DIM}┌─ normal ────────────────────────────────────────────────────────────${NC}"
+  prompt_render "$style" "$theme" idle | sed 's/^/  │ /'; echo
+  echo -e "  ${DIM}├─ venv active · last command failed · VPN up · target set ─────────────${NC}"
+  prompt_render "$style" "$theme" busy | sed 's/^/  │ /'; echo
+  echo -e "  ${DIM}└─────────────────────────────────────────────────────────────────────${NC}"
+}
+
+shell_extras_code() {
+  local e
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      helpers) cat <<'EOF'
+# pentest helpers
+myip()  { ip -4 -o addr show | awk '$2 != "lo" {split($4, s, "/"); printf "%-10s %s\n", $2, s[1]}'; }
+tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
+settarget()   { export TARGET="$1"; echo "TARGET=$TARGET"; }
+unsettarget() { unset TARGET; }
+serve()  { local p="${1:-8000}"; echo "serving $PWD on http://$(tunip || hostname -I | awk '{print $1}'):$p/"; python3 -m http.server "$p"; }
+listen() { local p="${1:-4444}"; if command -v rlwrap >/dev/null; then rlwrap -cAr nc -lvnp "$p"; else nc -lvnp "$p"; fi; }
+EOF
+      ;;
+      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
+      eza) cat <<'EOF'
+if command -v eza >/dev/null; then
+  alias ls='eza --group-directories-first'
+  alias ll='eza -l --group-directories-first --git --time-style=long-iso'
+  alias la='eza -la --group-directories-first --git --time-style=long-iso'
+  alias lt='eza --tree --level=2'
+fi
+(( $+commands[batcat] && ! $+commands[bat] )) && alias bat='batcat'   # Debian names it batcat
+EOF
+      ;;
+      atuin) echo 'command -v atuin >/dev/null && eval "$(atuin init zsh --disable-up-arrow)"' ;;
+    esac
+  done
+}
+
+# Remove any managed prompt/history block, current or legacy (older script names wrote
+# pimpmypentest-* / pentestkit-* markers), so a new choice never stacks on an old one.
+shell_strip_legacy() {
+  local f="$1" p n
+  for p in pimpmypentest pentestkit redforge; do
+    for n in exegol-prompt prompt history-tuning extras; do
+      grep -qF "# ${p}-${n}-start" "$f" && sed -i "\|# ${p}-${n}-start|,\|# ${p}-${n}-end|d" "$f"
+    done
+  done
+  return 0
+}
+shell_has_legacy() { grep -qE '^# (pimpmypentest|pentestkit)-[a-z-]+-start' "$1" 2>/dev/null; }
+
+# Install whatever the chosen style and extras need (apt; Starship from apt when the distro has it)
+shell_need_packages() {
+  local e pk=()
+  for e in $SHELL_EXTRAS_ON; do read -ra _x <<<"${SHELL_EXTRA_PKGS[$e]:-}"; pk+=("${_x[@]}"); done
+  [ "$PROMPT_STYLE" = starship ] && pk+=(starship)
+  case "$PROMPT_STYLE" in starship|powerline) rf_has_glyph_font || pk+=(fonts-powerline) ;; esac
+  [ "$PROMPT_STYLE" = starship ] && [ "$STARSHIP_PRESET" != redforge ] && ! rf_has_nerd_font && pk+=(fonts-nerd-symbols)
+  [ "${#pk[@]}" -gt 0 ] || return 0
+  tc_apt_need "${pk[@]}"
+  if [ "$PROMPT_STYLE" = starship ] && ! command -v starship >/dev/null 2>&1 && [ "$DRY_RUN" != true ]; then
+    warn "Starship isn't in this distro's apt repos — keeping the Classic prompt instead."
+    PROMPT_STYLE=classic
+  fi
+}
+
+starship_label() { [ "$STARSHIP_PRESET" = redforge ] && echo "theme ${PROMPT_THEME}" || echo "preset ${STARSHIP_PRESET}"; }
+
+# Write the prompt (+ extras + starship preset) into ~/.zshrc. Assumes preflight_shell already ran.
+shell_apply_prompt() {
+  local zshrc="$HOME/.zshrc"
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would write prompt style '${PROMPT_STYLE}'$([ "$PROMPT_STYLE" = starship ] && echo " ($(starship_label))" || echo " in theme '${PROMPT_THEME}'") and extras [${SHELL_EXTRAS_ON:-none}] to ~/.zshrc (backup first; old prompt blocks removed)"
+    return 0
+  fi
+  [ -f "$zshrc" ] || touch "$zshrc"
+  # zsh -n wrongly rejects some valid lines (e.g. one starting with "! cmd"), so only treat a
+  # parse failure as ours if the file parsed before this change.
+  local parsed_before=false
+  zsh -n "$zshrc" >/dev/null 2>&1 && parsed_before=true
+  shell_has_legacy "$zshrc" && info "Replacing prompt/history blocks written by an older version of this script"
+  shell_strip_legacy "$zshrc"
+  if [ "$PROMPT_STYLE" = starship ] && command -v starship >/dev/null 2>&1; then
+    mkdir -p "$HOME/.config"
+    [ -f "$HOME/.config/starship.toml" ] && cp -p "$HOME/.config/starship.toml" "$HOME/.config/starship.toml.bak.$(date +%s)"
+    if starship_config "$STARSHIP_PRESET" "$PROMPT_THEME" > "$HOME/.config/starship.toml.new" && [ -s "$HOME/.config/starship.toml.new" ]; then
+      mv -f "$HOME/.config/starship.toml.new" "$HOME/.config/starship.toml"
+      info "Starship config ($(starship_label)) → ~/.config/starship.toml"
+    else
+      rm -f "$HOME/.config/starship.toml.new"; warn "Couldn't generate the Starship config for '${STARSHIP_PRESET}'."
+    fi
+  fi
+  { echo ""; echo "# redforge-history-tuning-start"; shell_history_code; echo "# redforge-history-tuning-end"; } >> "$zshrc"
+  { echo ""; echo "# redforge-prompt-start"; prompt_code "$PROMPT_STYLE" "$PROMPT_THEME"; echo "# redforge-prompt-end"; } >> "$zshrc"
+  if [ -n "$SHELL_EXTRAS_ON" ]; then
+    { echo ""; echo "# redforge-extras-start"; shell_extras_code; echo "# redforge-extras-end"; } >> "$zshrc"
+  fi
+  shell_conf_save
+  info "Prompt: ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")$([ -n "$SHELL_EXTRAS_ON" ] && echo " · extras: ${SHELL_EXTRAS_ON}")"
+  # a syntax error here would break every new terminal — check before leaving
+  local perr
+  if ! perr="$(zsh -n "$zshrc" 2>&1)"; then
+    if [ "$parsed_before" != true ]; then
+      warn "zsh -n already reported a problem in ~/.zshrc before this change (not from RedForge) — left as is:"
+      printf '%s\n' "$perr" | head -3 | sed 's/^/      /'
+      return 0
+    fi
+    error "$HOME/.zshrc doesn't parse after the change — restoring the backup."
+    printf '%s\n' "$perr" | head -5 | sed 's/^/      /'
+    cp -p "$zshrc" "${zshrc}.failed" 2>/dev/null && note "The version that failed is kept as ~/.zshrc.failed"
+    cmd_shell_restore_latest
+    return 1
+  fi
+}
+
+shell_history_code() { cat <<'EOF'
+HISTFILE="$HOME/.zsh_history"
+HISTSIZE=50000
+SAVEHIST=50000
+setopt EXTENDED_HISTORY       # store timestamps
+setopt INC_APPEND_HISTORY     # write to history file immediately, not just on shell exit
+setopt SHARE_HISTORY          # share history across all open terminal sessions
+setopt HIST_IGNORE_ALL_DUPS   # a re-run command moves to the end instead of duplicating
+setopt HIST_FIND_NO_DUPS      # skip duplicates when searching (Ctrl+R)
+setopt HIST_REDUCE_BLANKS     # trim extra whitespace before saving
+setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (quick throwaway commands)
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+EOF
+}
+
+cmd_shell_restore_latest() {
+  local b; b="$(find "$HOME" -maxdepth 1 -name ".zshrc.bak.*" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
+  [ -n "$b" ] && cp -p "$b" "$HOME/.zshrc" && warn "Restored ~/.zshrc from $(basename "$b")."
+}
+
+# ── terminal color scheme for the matrix theme (QTerminal, Kali's default terminal) ─────
+# Pure black background, pale-green default text, and a readable 16-color palette (the stock
+# dark blue is hard to read on black). Installed next to QTerminal's own schemes.
+QTERM_SCHEME_NAME="RedForge-Matrix"
+qterm_scheme_dir() { local d; for d in /usr/share/qtermwidget6/color-schemes /usr/share/qtermwidget5/color-schemes; do [ -d "$d" ] && { echo "$d"; return 0; }; done; return 1; }
+qterm_matrix_scheme() { cat <<'EOF'
+[General]
+Description=RedForge Matrix
+Blur=false
+Opacity=1
+
+[Background]
+Color=0,0,0
+
+[BackgroundIntense]
+Color=0,0,0
+
+[Foreground]
+Color=200,240,200
+
+[ForegroundIntense]
+Color=235,255,235
+
+[Color0]
+Color=0,0,0
+
+[Color0Intense]
+Color=100,110,100
+
+[Color1]
+Color=255,60,60
+
+[Color1Intense]
+Color=255,100,100
+
+[Color2]
+Color=0,215,0
+
+[Color2Intense]
+Color=0,255,70
+
+[Color3]
+Color=255,215,0
+
+[Color3Intense]
+Color=255,255,95
+
+[Color4]
+Color=80,150,255
+
+[Color4Intense]
+Color=120,180,255
+
+[Color5]
+Color=215,95,215
+
+[Color5Intense]
+Color=255,135,255
+
+[Color6]
+Color=0,215,215
+
+[Color6Intense]
+Color=95,255,255
+
+[Color7]
+Color=208,208,208
+
+[Color7Intense]
+Color=255,255,255
+EOF
+}
+shell_terminal_scheme() {
+  [ "$PROMPT_THEME" = matrix ] || return 0
+  command -v qterminal >/dev/null 2>&1 || { note "Matrix looks best on a pure black terminal background — set it in your terminal's preferences."; return 0; }
+  local dir file ini="$HOME/.config/qterminal.org/qterminal.ini"
+  dir="$(qterm_scheme_dir)" || { warn "QTerminal's color-scheme folder wasn't found — set a black background in its preferences."; return 0; }
+  file="$dir/${QTERM_SCHEME_NAME}.colorscheme"
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would install the ${QTERM_SCHEME_NAME} QTerminal scheme (pure black) to $file"; return 0; fi
+  if ! cmp -s <(qterm_matrix_scheme) "$file" 2>/dev/null; then
+    ensure_sudo
+    if qterm_matrix_scheme | sudo tee "$file" >/dev/null 2>&1; then
+      info "QTerminal color scheme '${QTERM_SCHEME_NAME}' (pure black) installed"
+    else
+      warn "Couldn't install the ${QTERM_SCHEME_NAME} QTerminal scheme (needs sudo) — re-run './${APP_CMD} shell' in a terminal, or set a black background in QTerminal's preferences."
+      return 0
+    fi
+  fi
+  if grep -q "^colorScheme=${QTERM_SCHEME_NAME}$" "$ini" 2>/dev/null; then return 0; fi
+  if pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; then
+    # a running QTerminal writes its settings back on exit, so editing the file now would be undone
+    note "To switch QTerminal to it: right-click → Preferences → Appearance → Color scheme: ${QTERM_SCHEME_NAME}"
+    note "and set Terminal transparency to 0 % there for a solid black background."
+  elif [ -f "$ini" ]; then
+    cp -p "$ini" "${ini}.bak.$(date +%s)"
+    sed -i "s/^colorScheme=.*/colorScheme=${QTERM_SCHEME_NAME}/; s/^TerminalTransparency=.*/TerminalTransparency=0/" "$ini"
+    grep -q '^colorScheme=' "$ini" || echo "colorScheme=${QTERM_SCHEME_NAME}" >> "$ini"
+    info "QTerminal set to ${QTERM_SCHEME_NAME} (previous settings backed up next to qterminal.ini)"
+  fi
+}
+
+# ── pickers (arrow keys) ───────────────────────────────────────────
+UI_PICKER=""
+# shell_pick_style / _theme / _starship / _extras — each returns 1 on Esc
+shell_pick_style() {
+  local s i=0 start=0
+  prompt_warm style "${PROMPT_STYLES[@]}"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/3  Prompt style"
+  _RF_PV_THEME="$PROMPT_THEME"
+  for s in "${PROMPT_STYLES[@]}"; do
+    [ "$s" = "$PROMPT_STYLE" ] && start=$i
+    ui_item "${PROMPT_STYLE_LABEL[$s]}" "$s" "${PROMPT_STYLE_DESC[$s]}" "$([ "$s" = "$PROMPT_STYLE" ] && echo "current")" "$GREEN"
+    i=$((i + 1))
+  done
+  UI_HINT="↑↓ preview · enter choose · esc cancel"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  PROMPT_STYLE="${UI_VAL[$UI_PICK]}"
+}
+shell_pick_theme() {
+  local t i=0 start=0
+  prompt_warm theme "${PROMPT_THEMES[@]}"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/3  Color theme for '${PROMPT_STYLE}'"
+  _RF_PV_STYLE="$PROMPT_STYLE"
+  for t in "${PROMPT_THEMES[@]}"; do
+    [ "$t" = "$PROMPT_THEME" ] && start=$i
+    ui_item "$t" "$t" "${PROMPT_THEME_DESC[$t]}" "$([ "$t" = "$PROMPT_THEME" ] && echo "current")" "$GREEN"
+    i=$((i + 1))
+  done
+  UI_HINT="↑↓ preview · enter choose · esc back"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  PROMPT_THEME="${UI_VAL[$UI_PICK]}"
+}
+shell_pick_starship() {
+  local p t i=0 start=0 keep="$STARSHIP_PRESET" vals=()
+  for t in "${PROMPT_THEMES[@]}"; do vals+=("redforge:$t"); done
+  for p in "${STARSHIP_PRESETS[@]}"; do [ "$p" = redforge ] || vals+=("$p:$PROMPT_THEME"); done
+  prompt_warm starship "${vals[@]}"; STARSHIP_PRESET="$keep"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/3  Starship look"
+  _RF_PV_STYLE=starship
+  ui_head "RedForge color themes"
+  for t in "${PROMPT_THEMES[@]}"; do
+    [ "$STARSHIP_PRESET" = redforge ] && [ "$t" = "$PROMPT_THEME" ] && start=$i
+    ui_item "$t" "redforge:$t" "${PROMPT_THEME_DESC[$t]} Starship config generated by RedForge; arrows need fonts-powerline." "" ""
+    i=$((i + 1))
+  done
+  ui_head "Starship's own presets"
+  for p in "${STARSHIP_PRESETS[@]}"; do
+    [ "$p" = redforge ] && continue
+    [ "$p" = "$STARSHIP_PRESET" ] && start=$((i + 1))
+    ui_item "$p" "$p:$PROMPT_THEME" "Starship's built-in '$p' preset. Icons need a Nerd Font (fonts-nerd-symbols); plain-text-symbols and no-nerd-font work with any font." "" ""
+    i=$((i + 1))
+  done
+  [ "$STARSHIP_PRESET" = redforge ] && start=$((start + 1))   # skip the first heading row
+  UI_HINT="↑↓ preview · enter choose · esc back"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  STARSHIP_PRESET="${UI_VAL[$UI_PICK]%%:*}"
+  [ "$STARSHIP_PRESET" = redforge ] && PROMPT_THEME="${UI_VAL[$UI_PICK]#*:}"
+  return 0
+}
+shell_pick_extras() {
+  local e
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/3  Extras"
+  _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
+  for e in "${SHELL_EXTRAS[@]}"; do
+    ui_item "${SHELL_EXTRA_LABEL[$e]}" "$e" "${SHELL_EXTRA_DESC[$e]}" "" "" "$([[ " $SHELL_EXTRAS_ON " == *" $e "* ]] && echo 1 || echo 0)"
+  done
+  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter apply · esc back"
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  local on="" i
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && on+="${UI_VAL[$i]} "; done
+  SHELL_EXTRAS_ON="${on% }"
+}
+
+# Walk the three screens; Esc on a screen goes back one step. Returns 1 if cancelled.
+shell_picker() {
+  local stage=1
+  while :; do
+    case "$stage" in
+      1) shell_pick_style || return 1; stage=2
+         if [ "$PROMPT_STYLE" = powerline ] && ! rf_has_glyph_font; then
+           ui_leave; clear 2>/dev/null || true
+           shell_preview_deps powerline || true; _RF_PREVIEW=()
+         fi ;;
+      2) if [ "$PROMPT_STYLE" = starship ]; then
+           if ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; then
+             ui_leave; clear 2>/dev/null || true
+             if ! shell_preview_deps starship && ! command -v starship >/dev/null 2>&1; then
+               warn "Starship isn't installed — pick another style."; pauseenter; stage=1; continue
+             fi
+             _RF_PREVIEW=()
+           fi
+           shell_pick_starship && stage=3 || stage=1
+         else
+           shell_pick_theme && stage=3 || stage=1
+         fi ;;
+      3) shell_pick_extras && return 0 || stage=2 ;;
+    esac
+  done
+}
+
+# ./redforge shell styles — every style in the current theme, plus every theme, rendered
+cmd_shell_styles() {
+  local s t p
+  shell_conf_load
+  if ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; then
+    shell_preview_deps starship || true
+    _RF_PREVIEW=()
+  fi
+  rf_has_glyph_font || note "No font with the Powerline arrows found — they may show as boxes (sudo apt install fonts-powerline)."
+  rf_has_nerd_font  || note "No Nerd Font icons found — Starship's own presets show boxes (sudo apt install fonts-nerd-symbols)."
+  section "Prompt styles  (theme: $PROMPT_THEME)"
+  for s in "${PROMPT_STYLES[@]}"; do
+    [ "$s" = starship ] && continue
+    echo -e "\n  ${BOLD}${s}${NC}  ${DIM}${PROMPT_STYLE_LABEL[$s]#* — }${NC}"
+    prompt_render "$s" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+    prompt_render "$s" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  done
+  section "Color themes  (classic and powerline)"
+  for t in "${PROMPT_THEMES[@]}"; do
+    echo -e "\n  ${BOLD}${t}${NC}  ${DIM}${PROMPT_THEME_DESC[$t]}${NC}"
+    prompt_render classic "$t" busy | sed 's/^/    /'; echo
+    prompt_render powerline "$t" busy | sed 's/^/    /'; echo
+  done
+  section "Starship"
+  if ! command -v starship >/dev/null 2>&1; then
+    echo -e "\n  ${DIM}Starship isn't installed, so it can't be drawn. Install it with: sudo apt install starship — then run this again.${NC}"
+  else
+    local keep="$STARSHIP_PRESET"
+    STARSHIP_PRESET=redforge
+    for t in "${PROMPT_THEMES[@]}"; do
+      echo -e "\n  ${BOLD}starship · ${t}${NC}  ${DIM}(RedForge theme)${NC}"
+      prompt_render starship "$t" busy | sed 's/^/    /'; echo
+    done
+    for p in "${STARSHIP_PRESETS[@]}"; do
+      [ "$p" = redforge ] && continue
+      STARSHIP_PRESET="$p"
+      echo -e "\n  ${BOLD}starship · ${p}${NC}  ${DIM}(Starship preset)${NC}"
+      prompt_render starship "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+    done
+    STARSHIP_PRESET="$keep"
+  fi
+  echo ""
+  info "Nothing was changed. Apply one with ./${APP_CMD} shell (or --dry-run shell to click through the picker)."
 }
 
 cmd_shell() {
   banner
+  shell_conf_load
+  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
+  local flags=false a got_theme=false got_preset=false
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
+      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
+      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
+      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
+                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
+      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin|none]"; return 1 ;;
+    esac
+  done
 
-  if [ "$DRY_RUN" = true ]; then
-    echo -e "${DIM}[dry-run]${NC} would install/configure zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting, tune ~/.zsh_history, write an Exegol-style prompt into ~/.zshrc, and optionally set zsh as the default shell."
-    return 0
+  # --theme alone with Starship means "Starship in this RedForge theme"
+  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
+  local zshrc="$HOME/.zshrc"
+  if [ "$flags" = false ] && ui_interactive; then
+    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
+    clear 2>/dev/null || true
+    banner
   fi
 
-  local zshrc="$HOME/.zshrc"
+  section "Your shell"
+  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
+  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
+  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
+  echo ""
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  echo ""
+  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
 
-  if is_shell_configured "$zshrc"; then
-    skip "Exegol-style shell setup"
-    read -rp "$(echo -e "${CYAN}?${NC} Already configured — refresh it anyway (e.g. after a script update)? [y/N]: ")" refresh
-    [[ "$refresh" =~ ^[Yy]$ ]] || return 0
-  else
-    echo ""
-    shell_preview
-    read -rp "$(echo -e "${CYAN}?${NC} Install this shell setup? [Y/n]: ")" confirm
-    if [[ "$confirm" =~ ^[Nn]$ ]]; then
-      warn "Skipped — no changes made."
-      return 0
-    fi
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
+    shell_apply_prompt
+    shell_terminal_scheme
+    return 0
+  fi
+  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
   fi
 
   preflight_shell
+  shell_need_packages
 
   local current_shell
   current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
@@ -2638,8 +3446,6 @@ cmd_shell() {
   fi
 
   run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
-
-  # Legacy migration — must run BEFORE replace_block() calls below.
 
   # Plugin sourcing — apt packages install to /usr/share
   local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
@@ -2654,32 +3460,6 @@ cmd_shell() {
     echo "source ${highlight_path}" >> "$zshrc"
     info "Wired in zsh-syntax-highlighting (commands color as valid/invalid while typing)"
   fi
-
-  # History tuning — required for zsh-autosuggestions' "history"
-  # strategy to ghost full previous commands (e.g. typing "netexec"
-  # ghosting a full netexec command you ran before).
-  replace_block "$zshrc" "history-tuning" << 'HISTORY_EOF'
-
-# redforge-history-tuning-start
-HISTFILE="$HOME/.zsh_history"
-HISTSIZE=50000
-SAVEHIST=50000
-setopt EXTENDED_HISTORY       # store timestamps
-setopt INC_APPEND_HISTORY     # write to history file immediately, not just on shell exit
-setopt SHARE_HISTORY          # share history across all open terminal sessions
-setopt HIST_IGNORE_ALL_DUPS   # a re-run command moves to the end instead of duplicating
-setopt HIST_FIND_NO_DUPS      # skip duplicates when searching (Ctrl+R)
-setopt HIST_REDUCE_BLANKS     # trim extra whitespace before saving
-setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (quick throwaway commands)
-
-# Suggestion strategy: try an exact history match first, falling back
-# to tab-completion-based suggestions if nothing in history matches.
-ZSH_AUTOSUGGEST_STRATEGY=(history completion)
-ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
-# redforge-history-tuning-end
-HISTORY_EOF
-  info "Tuned zsh history (50k entries, shared across sessions, deduped)"
-  info "Set autosuggestion strategy to history-first, completion-fallback"
 
   # fzf: Ctrl+R fuzzy history search, Ctrl+T fuzzy file finder
   if command -v fzf &>/dev/null; then
@@ -2701,43 +3481,8 @@ HISTORY_EOF
     fi
   fi
 
-  # Exegol-inspired prompt (skull separator, two-line layout, live
-  # venv indicator in the top-line separator via PROMPT_SUBST).
-  replace_block "$zshrc" "exegol-prompt" << 'PROMPT_EOF'
-
-# redforge-exegol-prompt-start
-# Debian/Parrot's default ~/.zshrc calls `promptinit; prompt adam1`,
-# which installs a precmd hook that rewrites PROMPT before every
-# render — silently overwriting the static PROMPT set below. `prompt
-# off` unregisters that hook (a no-op if no zsh prompt theme is
-# active, e.g. on Kali, so this is safe either way).
-autoload -Uz promptinit && promptinit
-prompt off 2>/dev/null
-autoload -Uz colors && colors
-setopt PROMPT_SUBST
-
-# A Python venv's `activate` script prepends its own "(venv) " to the
-# prompt (in zsh, PS1 and PROMPT are the same variable) unless this is
-# set. rf_venv_segment below already shows the active venv live in the
-# top-line separator, so without this the venv name shows up TWICE —
-# once as the activate-script prefix, once in our separator. Set it
-# here (before any venv is ever activated) so only our segment renders.
-export VIRTUAL_ENV_DISABLE_PROMPT=1
-
-rf_venv_segment() {
-  if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-    echo "─%F{yellow}%B$(basename "$VIRTUAL_ENV")%b%F{red}─"
-  else
-    echo "──"
-  fi
-}
-
-PROMPT='%F{red}┌$(rf_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
-%F{red}└─%F{red}%B$%b%f '
-# redforge-exegol-prompt-end
-PROMPT_EOF
-  info "Set an Exegol-inspired two-line prompt (skull separator, path on line 1, prompt on line 2)"
-  info "Wired in a live venv indicator in the top-line separator — shows as ┌─.venv─(...) when active, ┌──(...) when not"
+  shell_apply_prompt || return 1
+  shell_terminal_scheme
 
   echo ""
   if [ "$current_shell" != "$(command -v zsh)" ]; then
@@ -2763,7 +3508,8 @@ PROMPT_EOF
   info "Shell setup complete. Run 'zsh' now or log out/in to see it in action."
   info "Type a command you've run before to see it ghosted in gray; -> or End to accept."
   info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
-  info "Re-run './${APP_CMD} shell' any time — managed blocks always refresh cleanly."
+  info "Re-run './${APP_CMD} shell' any time to switch style/theme — managed blocks always refresh cleanly."
+  info "See every style and theme side by side: './${APP_CMD} shell styles'"
   info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup."
 }
 
@@ -2849,6 +3595,19 @@ ${CYAN}GET STARTED${NC}
   state [list|sync|path|reset]  Show the install state file (~/.config/redforge/installed.tsv)
   impacket [repair]           Show installed Impacket versions (stable + latest) and newest on PyPI; repair reinstalls the distro build
 
+${CYAN}KEEP CURRENT${NC}
+  upgrade [--check]           Upgrade Kali/Parrot: preflight → apt update → plan (removals, kernel, Python) → ask →
+                              full-upgrade → autoremove/autoclean → headers → pipx repair → reboot check
+                              --check previews only · --no-refresh skips apt update · --yes for unattended runs
+
+${CYAN}DEV TOOLCHAINS${NC}
+  toolchain [status]          pipx, Go, Rust and Nim: versions, health, shell PATH
+  toolchain all               Set up all of them (Rust with the Windows target, Nim with both package sets)
+  toolchain pipx [setup|upgrade|repair|install <app>]
+  toolchain rust [setup|windows|update|verify]
+  toolchain nim  [setup|windows|linux|add <pkg>|update|verify]
+  toolchain shell             Put pipx, Go, Rust and Nim on PATH in ~/.zshrc and ~/.bashrc (one managed block)
+
 ${CYAN}INSTALL${NC}
   install <category>          Install every tool in a category
   install <category> <tool>   Install a single tool
@@ -2857,7 +3616,14 @@ ${CYAN}INSTALL${NC}
   uninstall <tool>            Remove an installed tool (apt/pipx/git clone/binaries) — asks first; --yes skips the prompt
 
 ${CYAN}SHELL${NC}
-  shell                       Configure Exegol-style zsh (autosuggestions, fzf, history, prompt)
+  shell                       Pick a prompt style + color theme with a live preview, plus extras
+                              (zsh, autosuggestions, syntax highlighting, fzf and history always)
+  shell styles                Show every prompt style and color theme, rendered
+  shell --style S --theme T --extras a,b
+                              Same without the picker. Styles: classic exegol hud minimal powerline starship
+                              Themes: kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night
+                              Starship: --theme <theme> (RedForge colors) or --preset tokyo-night|gruvbox-rainbow|...
+                              Extras: helpers zoxide eza atuin (or none)
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
 ${CYAN}SYSTEM & VM SETUP${NC}
@@ -2870,7 +3636,7 @@ ${CYAN}SYSTEM & VM SETUP${NC}
   my-toolset extras           Install your toolset first, then pick extra tools for this engagement
   my-toolset reset            Go back to the built-in default toolset
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
-  fix <item>                  signkey | timezone | keyboard | upgrade | vm | hardware | brokenxfce | peas | vscode | grub
+  fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
   identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
@@ -3016,7 +3782,7 @@ install_everything() {
 # ═════════════════════════════════════════════════════════════════
 
 DASH_W=64
-dash_hr()  { printf '─%.0s' $(seq 1 "${1:-$DASH_W}"); }
+dash_hr()  { printf '─%.0s' $(seq 1 "$DASH_W"); }
 # Pads PLAIN (ASCII) content to a fixed width BEFORE coloring, so the
 # box frame always lines up — embedding color inside the padded field
 # would throw off %-*s width math on multibyte glyphs.
@@ -3209,6 +3975,15 @@ cmd_doctor() {
   local iv_s iv_l; iv_s="$(imp_ver_stable)"; iv_l="$(imp_ver_latest)"
   [ -n "$iv_s" ] && _r ok "Impacket" "stable v${iv_s}  (impacket-*)" || _r bad "Impacket" "stable not installed"
   [ -n "$iv_l" ] && _r ok "Impacket" "latest v${iv_l}  (*.py)" || _r bad "Impacket" "latest not installed"
+  if rust_installed; then _r ok "Rust" "rustc $(rust_ver) (rustup)$(rust_has_win && echo " + Windows target")"
+  elif command -v rustc >/dev/null 2>&1; then _r info "Rust" "apt rustc $(rustc --version | awk '{print $2}') — no rustup"
+  else _r info "Rust" "not installed  (./${APP_CMD} toolchain rust)"; fi
+  if [ -n "$(nim_ver)" ]; then _r ok "Nim" "$(nim_ver)"; else _r info "Nim" "not installed  (./${APP_CMD} toolchain nim)"; fi
+  if command -v pipx >/dev/null 2>&1; then
+    local _b; _b="$(pipx_broken | grep -c .)"
+    [ "${_b:-0}" -gt 0 ] && _r warn "pipx" "${_b} app(s) broken by a Python upgrade  (./${APP_CMD} toolchain pipx repair)"
+  fi
+  [ -n "$(shell_block_state)" ] || _r info "Shell PATH" "no RedForge PATH block yet  (./${APP_CMD} toolchain shell)"
   local t
   for t in git curl wget go pipx python3 sudo; do
     if [ -n "$(type -P "$t")" ]; then _r ok "$t" "$(type -P "$t")"; else _r bad "$t" "missing"; fi
@@ -3217,7 +3992,7 @@ cmd_doctor() {
   local r kind label detail m
   for r in "${rows[@]}"; do
     IFS="$_US" read -r kind label detail <<<"$r"
-    case "$kind" in ok) m="${GREEN}✔${NC}" ;; warn) m="${YELLOW}!${NC}" ;; info) m="${DIM}•${NC}" ;; *) m="${YELLOW}✘${NC}" ;; esac
+    case "$kind" in ok) m="${GREEN}✔${NC}" ;; warn) m="${YELLOW}▲${NC}" ;; info) m="${DIM}•${NC}" ;; *) m="${RED}✖${NC}" ;; esac
     printf '  %b %-12s %s\n' "$m" "$label" "$detail"
   done
   echo ""
@@ -3285,30 +4060,10 @@ sys_fix_rockyou() {
   dry_or_run "Decompressing rockyou.txt" sudo gzip -df /usr/share/wordlists/rockyou.txt.gz
 }
 
-# Make `go install` binaries reachable: append $HOME/go/bin to ~/.zshrc once. Never writes in --dry-run.
-go_path_to_zshrc() {
-  grep -q 'HOME/go/bin' "$HOME/.zshrc" 2>/dev/null && return 0
-  if [ "$DRY_RUN" = true ]; then
-    echo -e "${DIM}[dry-run]${NC} would add \$HOME/go/bin to PATH in ~/.zshrc"
-    return 0
-  fi
-  echo 'export PATH=$PATH:$HOME/go/bin' >> "$HOME/.zshrc"
-  info "Added \$HOME/go/bin to PATH in ~/.zshrc — restart your shell or 'source ~/.zshrc'"
-}
-
-sys_go_pipx_path() {
-  command -v pipx >/dev/null 2>&1 && dry_or_run "pipx ensurepath" pipx ensurepath
-  local rc
-  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-    grep -q 'HOME/go/bin' "$rc" 2>/dev/null && continue
-    if [ "$DRY_RUN" = true ]; then
-      echo -e "${DIM}[dry-run]${NC} would add \$HOME/go/bin to PATH in $rc"
-    else
-      echo 'export PATH=$PATH:$HOME/go/bin' >> "$rc"
-      info "Added \$HOME/go/bin to PATH in $rc"
-    fi
-  done
-}
+# Make `go install` / pipx / cargo / nimble binaries reachable in new shells:
+# one managed block in ~/.zshrc and ~/.bashrc (see shell_paths_install).
+go_path_to_zshrc() { shell_paths_install quiet; }
+sys_go_pipx_path() { shell_paths_install; }
 
 sys_fix_sources() {
   local f
@@ -3381,7 +4136,7 @@ sys_vm_guest_tools() { sys_platform_setup; }
 is_kali()   { [ "$DISTRO_ID" = "kali" ]; }
 is_parrot() { [ "$DISTRO_ID" = "parrot" ]; }
 # skipn "<what>" — like skip(), for steps that simply don't apply
-skipn() { echo -e "${DIM}[=]${NC} $1 — skipping"; }
+skipn() { echo -e "  ${DIM}○ $1 — skipping${NC}"; }
 # kali_only "<what>" — returns 1 (and says so) when not on Kali
 kali_only() { is_kali && return 0; skipn "$1 (Kali-only — not needed on $(distro_label))"; return 1; }
 
@@ -4028,7 +4783,16 @@ id_set_hostname() {
   else
     printf '127.0.1.1\t%s\n' "$h" | sudo tee -a /etc/hosts >/dev/null
   fi
-  run_step "Setting hostname to ${h}" sudo hostnamectl set-hostname "$h"
+  if command -v hostnamectl >/dev/null 2>&1 && run_step "Setting hostname to ${h}" sudo hostnamectl set-hostname "$h"; then
+    return 0
+  fi
+  # no systemd (or hostnamectl failed): write /etc/hostname and set the running name directly
+  warn "hostnamectl unavailable or failed — writing /etc/hostname instead."
+  if printf '%s\n' "$h" | sudo tee /etc/hostname >/dev/null && sudo hostname "$h"; then
+    info "Hostname set to ${h} via /etc/hostname."
+  else
+    error "Could not set the hostname to '${h}'."; return 1
+  fi
 }
 
 cmd_identity_hostname() {
@@ -4036,7 +4800,7 @@ cmd_identity_hostname() {
   local h="${1:-}"
   if [ -z "$h" ]; then id_ask_hostname || return 1; h="$ID_ANS"; fi
   id_valid_host "$h" || { error "Invalid hostname '$h'."; return 1; }
-  id_set_hostname "$h"
+  id_set_hostname "$h" || return 1
   info "Hostname is now '$h' (new terminals pick it up; reboot to be sure everything does)."
 }
 
@@ -4058,7 +4822,7 @@ id_stage1_init() {
     id_ask_password "Password for ${ta}" || return 1; tp="$ID_ANS"
   fi
   echo ""
-  id_set_hostname "$nh"
+  id_set_hostname "$nh" || { error "Stopping before creating any account — fix the hostname problem above, then re-run identity init."; return 1; }
   if ! id "$ta" &>/dev/null; then
     if [ "$DRY_RUN" = true ]; then
       echo -e "${DIM}[dry-run]${NC} would create '$ta' (home, bash, group sudo) and set its password"
@@ -4499,7 +5263,8 @@ ${CYAN}FIXES${NC}  ./${APP_CMD} fix <item>
   signkey      Fix the Kali archive signing key (Kali only)
   timezone     Reconfigure the timezone
   keyboard     Reconfigure the keyboard layout
-  upgrade      Sources + headers for every kernel + apt upgrade + guest additions
+  upgrade      Same as './${APP_CMD} upgrade' — the full Kali/Parrot upgrade with a plan
+  headers      Sources + headers for every kernel + apt upgrade + guest additions
   vm           Hypervisor guest additions (VirtualBox/VMware/QEMU), full reinstall
   hardware     Bare metal: microcode, firmware, GPU/Wi-Fi drivers, disk health, laptop power
   brokenxfce   Reinstall xfce4-settings and reset power management (XFCE only)
@@ -4515,7 +5280,8 @@ cmd_fix() {
     signkey)         ensure_sudo; sys_kali_signingkey ;;
     timezone)        sys_fix_timezone ;;
     keyboard)        sys_fix_keyboard ;;
-    upgrade) sys_fix_upgrade ;;
+    upgrade)         cmd_upgrade ;;
+    headers)         sys_fix_upgrade ;;
     vm|checkvm)      sys_check_vm ;;
     hardware)        sys_baremetal_setup ;;
     brokenxfce)      sys_fix_brokenxfce ;;
@@ -4677,7 +5443,7 @@ state_probe() {
     rm)
       if [ -d "$target/.git" ]; then
         ref="$(git -C "$target" rev-parse HEAD 2>/dev/null)"; printf 'git\t%s\t%s\n' "${ref:--}" "$target"
-      elif [[ "$target" == "$HOME/go/bin/"* ]]; then
+      elif [[ "$target" == "$GO_BIN/"* ]]; then
         ref="$(_go_info "$target" | cut -f2)"; printf 'go\t%s\t%s\n' "${ref:--}" "$target"
       else printf 'file\t-\t%s\n' "$target"; fi ;;
     compose-down) printf 'container\t-\t%s\n' "$target" ;;
@@ -5050,7 +5816,7 @@ update_menu_ui() {
   UI_MODE=multi
   UI_HINT="↑↓ move · space tick · a all · n none · enter update ticked · esc cancel"
   ui_run
-  [ "$UI_RET" = enter ] || return 0
+  [ "$UI_RET" = enter ] || return 1   # Esc: straight back to the menu, no "press Enter"
   for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && picks+=("${UI_VAL[$i]}"); done
   [ "${#picks[@]}" -gt 0 ] || { info "Nothing ticked."; pauseenter; return 0; }
   clear 2>/dev/null || true
@@ -5204,7 +5970,7 @@ ui_step() {
 }
 
 ui_draw() {
-  local W R hdr="" hdr_n=0 rows i end out="" lbl rp box mark lw line desc dl sel=0
+  local W R hdr="" hdr_n=0 rows i end out="" lbl rp box mark lw line desc dl sel=0 pad
   W="$(tput cols 2>/dev/null || echo 80)"; R="$(tput lines 2>/dev/null || echo 24)"
   [ "$W" -gt 110 ] && W=110
   if [ -n "$UI_HDRFN" ]; then hdr="$($UI_HDRFN)"; hdr_n="$(printf '%s\n' "$hdr" | wc -l)"; fi
@@ -5227,7 +5993,8 @@ ui_draw() {
         rp="${UI_RP[$i]}"
         lw=$(( W - 10 - 18 )); [ "$UI_MODE" = multi ] && lw=$((lw - 4)); [ "$lw" -lt 12 ] && lw=12
         lbl="${UI_LBL[$i]:0:$lw}"
-        printf -v lbl '%-*s' "$lw" "$lbl"
+        # pad by characters, not bytes (printf %-*s miscounts ·, … and other UTF-8)
+        printf -v pad '%*s' $(( lw - ${#lbl} )) ''; lbl+="$pad"
         if [ "$i" -eq "$UI_CUR" ]; then mark="${BRAND}${BOLD}❯${NC} "; lbl="${BRAND}${BOLD}${lbl}${NC}"; else mark="  "; fi
         out+="  ${mark}${box}${lbl} ${UI_RC[$i]}${rp:0:18}${NC}"$'\n' ;;
     esac
@@ -5470,6 +6237,724 @@ toolset_extras_ui() {
 }
 
 # ── system & maintenance (arrow-key version of the old numbered menu) ──
+# ═════════════════════════════════════════════════════════════════
+# SHELL PATH BLOCK — one managed block in ~/.zshrc and ~/.bashrc
+#
+# Everything RedForge needs on PATH (pipx apps, go install, Rust, Nim and
+# nimble packages) plus pipx tab completion lives between two marker lines.
+# Re-running rewrites only that block; the rest of the file is left alone,
+# and the file is backed up (~/.zshrc.bak.<time>) before the first change,
+# so './redforge shell restore' can roll it back.
+# ═════════════════════════════════════════════════════════════════
+RF_BLOCK_BEGIN="# >>> redforge paths >>>"
+RF_BLOCK_END="# <<< redforge paths <<<"
+
+# Print a path relative to $HOME as "$HOME/…" so the rc file stays portable.
+home_rel() { case "$1" in "$HOME"/*) echo "\$HOME/${1#"$HOME"/}" ;; *) echo "$1" ;; esac; }
+
+shell_paths_block() {
+  local gb; gb="$(home_rel "$GO_BIN")"
+  cat <<EOF
+$RF_BLOCK_BEGIN
+# Managed by RedForge ('./$APP_CMD toolchain shell'). Changes inside this block are overwritten.
+_rf_add()   { case ":\$PATH:" in *":\$1:"*) ;; *) PATH="\$PATH:\$1" ;; esac; }   # after system dirs
+_rf_first() { case ":\$PATH:" in *":\$1:"*) ;; *) PATH="\$1:\$PATH" ;; esac; }   # before system dirs
+_rf_add   "\$HOME/.local/bin"                 # pipx apps
+_rf_add   "$gb"                               # go install
+_rf_first "\$HOME/.local/share/nim/current/bin"  # Nim compiler (RedForge's pinned build)
+_rf_first "\$HOME/.nimble/bin"                # nimble packages
+[ -f "\$HOME/.cargo/env" ] && . "\$HOME/.cargo/env"   # Rust via rustup (ahead of apt's rustc)
+unset -f _rf_add _rf_first; export PATH
+if command -v register-python-argcomplete >/dev/null 2>&1; then   # pipx <Tab> completion
+  if [ -n "\${ZSH_VERSION:-}" ]; then
+    typeset -f compdef >/dev/null 2>&1 && autoload -U bashcompinit && bashcompinit && eval "\$(register-python-argcomplete pipx)"
+  elif [ -n "\${BASH_VERSION:-}" ]; then
+    eval "\$(register-python-argcomplete pipx)"
+  fi
+fi
+true   # always end with success, so 'source ~/.zshrc && …' keeps working
+$RF_BLOCK_END
+EOF
+}
+
+# The rc file with any old block removed and trailing blank lines dropped.
+_rc_without_block() {
+  awk -v b="$RF_BLOCK_BEGIN" -v e="$RF_BLOCK_END" '
+    $0 == b { skip = 1; next }
+    $0 == e { skip = 0; next }
+    skip    { next }
+    /^[[:space:]]*$/ { blank++; next }
+    { for (; blank > 0; blank--) print ""; print }' "$1"
+}
+
+# shell_paths_install [quiet]  — write/refresh the block in ~/.zshrc and ~/.bashrc
+_RF_PATHS_DONE=""
+shell_paths_install() {
+  local quiet="${1:-}" rc tmp changed=0
+  # many setup steps call this; after the first call in a run it has nothing new to say
+  [ -n "$_RF_PATHS_DONE" ] && [ "$quiet" != force ] && return 0
+  _RF_PATHS_DONE=1
+  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+    # only touch ~/.zshrc when zsh is actually used on this machine
+    [ "$rc" = "$HOME/.zshrc" ] && [ ! -f "$rc" ] && ! command -v zsh >/dev/null 2>&1 && continue
+    tmp="$(mktemp)"
+    { [ -f "$rc" ] && _rc_without_block "$rc"; [ -s "$rc" ] && echo ""; shell_paths_block; } > "$tmp"
+    if [ -f "$rc" ] && cmp -s "$tmp" "$rc"; then
+      rm -f "$tmp"; [ "$quiet" != quiet ] && skip "PATH block in ~/${rc##*/}"; continue
+    fi
+    if [ "$DRY_RUN" = true ]; then
+      echo -e "${DIM}[dry-run]${NC} would $([ -f "$rc" ] && grep -qxF "$RF_BLOCK_BEGIN" "$rc" && echo refresh || echo add) the RedForge PATH block in ~/${rc##*/} (pipx, Go, Rust, Nim + pipx completion)"
+      rm -f "$tmp"; continue
+    fi
+    [ -f "$rc" ] && cp -p "$rc" "${rc}.bak.$(date +%s%N)"
+    cat "$tmp" > "$rc"; rm -f "$tmp"
+    info "PATH block written to ~/${rc##*/} ${DIM}(backup: ~/${rc##*/}.bak.*)${NC}"
+    changed=1
+  done
+  [ "$changed" -eq 1 ] && note "Open a new terminal (or run: source ~/.zshrc) to pick it up."
+  return 0
+}
+
+shell_block_state() {  # "zsh+bash" / "zsh" / "bash" / "" — which rc files carry the block
+  local s=""
+  grep -qxF "$RF_BLOCK_BEGIN" "$HOME/.zshrc" 2>/dev/null && s="zsh"
+  grep -qxF "$RF_BLOCK_BEGIN" "$HOME/.bashrc" 2>/dev/null && s="${s:+$s+}bash"
+  echo "$s"
+}
+
+# ═════════════════════════════════════════════════════════════════
+# DEV TOOLCHAINS — pipx · Go · Rust · Nim
+# Per-user installs (nothing in /usr/local), pinned downloads, and a
+# real test build after install so "installed" means "it compiles".
+# ═════════════════════════════════════════════════════════════════
+RUSTUP_INIT_URL="https://static.rust-lang.org/rustup/dist/${ARCH_UNAME}-unknown-linux-gnu/rustup-init"
+RUST_WIN_TARGET="x86_64-pc-windows-gnu"
+NIM_VERSION="2.4.4"
+# Package sets — override with REDFORGE_NIM_WINDOWS / REDFORGE_NIM_LINUX (space-separated nimble names)
+NIM_PKGS_WINDOWS="${REDFORGE_NIM_WINDOWS:-winim ptr_math nimcrypto zippy puppy}"
+NIM_PKGS_LINUX="${REDFORGE_NIM_LINUX:-cligen jsony regex nimcrypto zippy puppy}"
+declare -A NIM_PKG_DESC=(
+  [winim]="Windows API bindings (Win32, COM, CLR hosting) — the base of most Nim tooling for Windows"
+  [ptr_math]="Pointer arithmetic — needed when walking raw Windows structures and buffers"
+  [nimcrypto]="Hashes and ciphers in pure Nim (SHA-2, AES, HMAC, …)"
+  [zippy]="zlib / gzip / zip compression in pure Nim"
+  [puppy]="HTTP client — WinHTTP on Windows, libcurl on Linux"
+  [cligen]="Turns a proc into a complete command-line interface (flags, help)"
+  [jsony]="Fast JSON serialisation / parsing"
+  [regex]="Pure-Nim regular expressions (no PCRE needed)"
+)
+
+cargo_dir() { echo "${CARGO_HOME:-$HOME/.cargo}/bin"; }
+rust_installed() { [ -x "$(cargo_dir)/rustup" ]; }
+# run a command with rustup's toolchain ahead of apt's /usr/bin/rustc (otherwise cargo picks apt's rustc,
+# which has no extra targets) — the same order ~/.cargo/env gives new shells
+rust_env() { PATH="$(cargo_dir):$PATH" "$@"; }
+rust_ver() { "$(cargo_dir)/rustc" --version 2>/dev/null | awk '{print $2}'; }
+rust_has_win() { rust_installed && "$(cargo_dir)/rustup" target list --installed 2>/dev/null | grep -qx "$RUST_WIN_TARGET"; }
+nim_arch() { case "$ARCH_DEB" in amd64) echo x64 ;; arm64) echo arm64 ;; *) return 1 ;; esac; }
+nim_url() { echo "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_$(nim_arch).tar.xz"; }
+nim_cmd() { if [ -x "$NIM_HOME/current/bin/$1" ]; then echo "$NIM_HOME/current/bin/$1"; else command -v "$1"; fi; }
+nim_ver() { local n; n="$(nim_cmd nim)" && [ -n "$n" ] && "$n" -v 2>/dev/null | head -1 | awk '{print $4}'; }
+nim_pkg_installed() { compgen -G "${NIMBLE_DIR:-$HOME/.nimble}/pkgs2/${1}-*" >/dev/null || compgen -G "${NIMBLE_DIR:-$HOME/.nimble}/pkgs/${1}-*" >/dev/null; }
+pipx_ver() { pipx --version 2>/dev/null; }
+# count venvs, not 'pipx list' — pipx hides apps whose Python broke
+pipx_count() { local d; d="$(pipx environment --value PIPX_LOCAL_VENVS 2>/dev/null)"; find "$d" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -c . ; }
+# pipx apps whose venv Python no longer runs (typical after Python 3.x → 3.y on a rolling distro)
+pipx_broken() {
+  local d v
+  d="$(pipx environment --value PIPX_LOCAL_VENVS 2>/dev/null)"; [ -d "$d" ] || return 0
+  for v in "$d"/*/; do
+    [ -d "$v" ] || continue
+    "${v}bin/python" -c '' >/dev/null 2>&1 || basename "$v"
+  done
+}
+
+# tc_apt_need <pkg>…  — install only the missing ones; sudo is only asked for when something is missing.
+# mingw-w64 counts as present when its x86_64 compiler is (Kali's fix-missing installs just that half).
+tc_apt_need() {
+  local p miss=()
+  for p in "$@"; do
+    case "$p" in   # any provider of the command counts (e.g. netcat-traditional's nc)
+      mingw-w64)      command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && continue ;;
+      netcat-openbsd) command -v nc >/dev/null 2>&1 && continue ;;
+      bat)            command -v batcat >/dev/null 2>&1 || command -v bat >/dev/null 2>&1 && continue ;;
+      zoxide|eza|atuin|starship|rlwrap) command -v "$p" >/dev/null 2>&1 && continue ;;
+    esac
+    is_installed_apt "$p" || miss+=("$p")
+  done
+  [ "${#miss[@]}" -gt 0 ] || return 0
+  ensure_sudo
+  sys_apt_ensure "${miss[@]}"
+}
+
+# tc_check_bin <file> <ELF|PE32+> <label>  — confirm a test build produced the right kind of binary
+tc_check_bin() {
+  if [ -f "$1" ] && file -b "$1" 2>/dev/null | grep -q "^$2"; then info "$3 ${DIM}($(file -b "$1" | cut -d, -f1-2))${NC}"; return 0; fi
+  error "$3 — the test build did not produce a $2 binary"; return 1
+}
+
+# ── pipx ─────────────────────────────────────────────────────────
+tc_pipx_setup() {
+  section "pipx — Python apps in their own virtualenvs"
+  tc_apt_need pipx python3-venv python3-argcomplete
+  shell_paths_install
+  command -v pipx >/dev/null 2>&1 && info "pipx $(pipx_ver) · $(pipx_count) app(s) · binaries in ~/.local/bin"
+  return 0
+}
+tc_pipx_upgrade() {
+  section "pipx — upgrade every app"
+  command -v pipx >/dev/null 2>&1 || { error "pipx isn't installed — run: ./${APP_CMD} toolchain pipx"; return 1; }
+  dry_or_run "Upgrading $(pipx_count) pipx app(s)" pipx upgrade-all
+  pipx_cache_clear
+}
+tc_pipx_repair() {
+  local quiet="${1:-}" b=() x
+  command -v pipx >/dev/null 2>&1 || return 0
+  mapfile -t b < <(pipx_broken)
+  if [ "${#b[@]}" -eq 0 ]; then [ -z "$quiet" ] && info "Every pipx app has a working Python ($(python3 --version 2>&1))"; return 0; fi
+  warn "${#b[@]} pipx app(s) point at a Python that no longer runs: ${b[*]}"
+  note "That happens when the distro moves to a new Python. Reinstalling them on $(python3 --version 2>&1)…"
+  for x in "${b[@]}"; do dry_or_run "Reinstalling $x" pipx reinstall --python python3 "$x"; done
+  pipx_cache_clear
+}
+tc_pipx_install() {
+  local spec="$1"
+  command -v pipx >/dev/null 2>&1 || tc_pipx_setup
+  dry_or_run "pipx install $spec" pipx install "$spec"
+  pipx_cache_clear
+}
+
+# ── Go ───────────────────────────────────────────────────────────
+tc_go_setup() {
+  section "Go"
+  tc_apt_need golang-go
+  GO_BIN="$(go_bin_dir)"
+  shell_paths_install
+  command -v go >/dev/null 2>&1 && info "$(go version | awk '{print $3}') · go install → $(home_rel "$GO_BIN")"
+  return 0
+}
+
+# ── Rust ─────────────────────────────────────────────────────────
+tc_rust_setup() {
+  section "Rust — rustup + stable toolchain"
+  arch_need "Rust (rustup)" "sudo apt install rustc cargo" amd64 arm64 || return 1
+  if rust_installed; then
+    skip "rustup $("$(cargo_dir)/rustup" --version 2>/dev/null | awk '{print $2}') · rustc $(rust_ver)"
+  else
+    if dpkg -s rustc >/dev/null 2>&1; then
+      note "apt's rustc $(rustc --version 2>/dev/null | awk '{print $2}') stays installed; rustup's toolchain comes first in new shells."
+    fi
+    check_tool curl curl
+    if [ "$DRY_RUN" = true ]; then
+      echo -e "${DIM}[dry-run]${NC} would download rustup-init (sha256-pinned in redforge.pins) and run: rustup-init -y --no-modify-path --profile default --default-toolchain stable"
+    else
+      # rustup decides what to do from its own file name, so it must be called exactly 'rustup-init'
+      local td; td="$(mktemp -d)"
+      rf_dl "$RUSTUP_INIT_URL" "$td/rustup-init" || { error "rustup-init download failed or didn't match its pin — nothing installed."; rm -rf "$td"; return 1; }
+      chmod +x "$td/rustup-init"
+      run_step "Installing Rust stable into ~/.cargo (~300 MB)" "$td/rustup-init" -y --no-modify-path --profile default --default-toolchain stable
+      local rc=$?; rm -rf "$td"; [ "$rc" -eq 0 ] || return 1
+    fi
+  fi
+  shell_paths_install
+  [ "$DRY_RUN" = true ] || tc_rust_verify linux
+}
+tc_rust_windows() {
+  section "Rust — Windows target ($RUST_WIN_TARGET)"
+  rust_installed || [ "$DRY_RUN" = true ] || { error "Install Rust first: ./${APP_CMD} toolchain rust"; return 1; }
+  tc_apt_need mingw-w64
+  if rust_has_win; then skip "Rust target $RUST_WIN_TARGET"
+  else dry_or_run "Adding the $RUST_WIN_TARGET target" "$(cargo_dir)/rustup" target add "$RUST_WIN_TARGET"; fi
+  [ "$DRY_RUN" = true ] || tc_rust_verify windows
+}
+tc_rust_update() {
+  section "Rust — update"
+  rust_installed || { error "rustup isn't installed — run: ./${APP_CMD} toolchain rust"; return 1; }
+  local before; before="$(rust_ver)"
+  dry_or_run "rustup self update" "$(cargo_dir)/rustup" self update
+  dry_or_run "rustup update (every installed toolchain)" "$(cargo_dir)/rustup" update
+  [ "$DRY_RUN" = true ] || info "rustc $before → $(rust_ver)"
+}
+# tc_rust_verify [linux|windows|all]  — build a hello-world (no network, no crates) and check the binary type
+tc_rust_verify() {
+  local what="${1:-all}" tdir fails=0
+  rust_installed || { error "rustup isn't installed"; return 1; }
+  tdir="$(mktemp -d)"
+  ( cd "$tdir" && rust_env "$(cargo_dir)/cargo" new --quiet rf_hello >/dev/null 2>&1 ) || { error "cargo new failed"; rm -rf "$tdir"; return 1; }
+  if [ "$what" != windows ]; then
+    ( cd "$tdir/rf_hello" && rust_env "$(cargo_dir)/cargo" build --quiet --release >/dev/null 2>&1 )
+    tc_check_bin "$tdir/rf_hello/target/release/rf_hello" ELF "Rust builds Linux binaries" || fails=1
+  fi
+  if [ "$what" != linux ] && rust_has_win; then
+    ( cd "$tdir/rf_hello" && rust_env "$(cargo_dir)/cargo" build --quiet --release --target "$RUST_WIN_TARGET" >/dev/null 2>&1 )
+    tc_check_bin "$tdir/rf_hello/target/$RUST_WIN_TARGET/release/rf_hello.exe" PE32+ "Rust cross-compiles Windows .exe files" || fails=1
+  fi
+  rm -rf "$tdir"; return $fails
+}
+
+# ── Nim ──────────────────────────────────────────────────────────
+tc_nim_setup() {
+  section "Nim $NIM_VERSION — compiler, nimble, Windows cross-compiler"
+  # gcc builds Linux binaries; mingw-w64 is what 'nim c -d:mingw' uses for Windows ones
+  tc_apt_need build-essential git mingw-w64
+  if ! nim_arch >/dev/null; then
+    warn "No upstream Nim build for $ARCH_DEB — using the distro package instead."
+    tc_apt_need nim
+  elif [ "$(nim_ver)" = "$NIM_VERSION" ] && [ -x "$NIM_HOME/current/bin/nim" ]; then
+    skip "Nim $NIM_VERSION ($(home_rel "$NIM_HOME")/current)"
+  elif [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would download $(nim_url) (sha256-pinned), unpack it to $(home_rel "$NIM_HOME")/nim-$NIM_VERSION and point $(home_rel "$NIM_HOME")/current at it"
+  else
+    local t; t="$(mktemp)"
+    rf_dl "$(nim_url)" "$t" || { error "Nim download failed or didn't match its pin — nothing installed."; rm -f "$t"; return 1; }
+    mkdir -p "$NIM_HOME"
+    run_step "Unpacking Nim $NIM_VERSION" tar -xJf "$t" -C "$NIM_HOME" || { rm -f "$t"; return 1; }
+    rm -f "$t"
+    if [ -e "$NIM_HOME/current" ] && [ ! -L "$NIM_HOME/current" ]; then
+      mv "$NIM_HOME/current" "$NIM_HOME/current.moved-aside.$(date +%s)"
+      warn "$(home_rel "$NIM_HOME")/current was a real folder, not RedForge's link — moved it aside."
+    fi
+    ln -sfnT "nim-$NIM_VERSION" "$NIM_HOME/current" || { error "Couldn't point $(home_rel "$NIM_HOME")/current at nim-$NIM_VERSION"; return 1; }
+    info "Nim $(nim_ver) · nimble $("$NIM_HOME/current/bin/nimble" --version 2>/dev/null | head -1 | awk '{print $2}') in $(home_rel "$NIM_HOME")/current"
+    local old; for old in "$NIM_HOME"/nim-*; do
+      [ "$old" != "$NIM_HOME/nim-$NIM_VERSION" ] && [ -d "$old" ] && note "Older Nim still on disk (safe to delete): $(home_rel "$old")"
+    done
+  fi
+  shell_paths_install
+}
+# tc_nim_packages <windows|linux|custom> [pkg…]
+tc_nim_packages() {
+  local set="$1"; shift
+  local pkgs=() p nimble
+  case "$set" in
+    windows) read -ra pkgs <<<"$NIM_PKGS_WINDOWS"; section "Nim packages for Windows" ;;
+    linux)   read -ra pkgs <<<"$NIM_PKGS_LINUX";   section "Nim packages for Linux" ;;
+    *)       pkgs=("$@"); section "Nim packages" ;;
+  esac
+  [ "${#pkgs[@]}" -gt 0 ] || { warn "No packages given."; return 1; }
+  nimble="$(nim_cmd nimble)"
+  if [ -z "$nimble" ] && [ "$DRY_RUN" != true ]; then error "Nim isn't installed — run: ./${APP_CMD} toolchain nim"; return 1; fi
+  nimble="${nimble:-nimble}"
+  local todo=() rc=0
+  for p in "${pkgs[@]}"; do
+    [[ "$p" =~ ^[A-Za-z0-9_.@#/:+-]+$ ]] || { error "Not a valid nimble package name: $p"; rc=1; continue; }
+    if nim_pkg_installed "$p"; then skip "nimble $p"; else todo+=("$p"); fi
+  done
+  [ "${#todo[@]}" -gt 0 ] || return $rc
+  dry_or_run "Refreshing the nimble package list" "$nimble" refresh -y
+  for p in "${todo[@]}"; do dry_or_run "nimble install $p" "$nimble" install -y "$p" || rc=1; done
+  return $rc
+}
+# Test builds: a Linux binary, and (with winim present) a Windows .exe that calls the Win32 API.
+tc_nim_verify() {
+  section "Nim — test builds"
+  local nim tdir fails=0; nim="$(nim_cmd nim)"
+  [ -n "$nim" ] || { error "Nim isn't installed"; return 1; }
+  tdir="$(mktemp -d)"
+  printf 'import std/[os, strutils]\necho "redforge ", paramCount(), " ", "ok".toUpperAscii\n' > "$tdir/lin.nim"
+  ( cd "$tdir" && "$nim" c -d:release --hints:off --verbosity:0 -o:"$tdir/lin" lin.nim >/dev/null 2>&1 )
+  tc_check_bin "$tdir/lin" ELF "Nim builds Linux binaries" || fails=1
+  if nim_pkg_installed winim; then
+    printf 'import winim/lean\necho "pid ", GetCurrentProcessId()\n' > "$tdir/win.nim"
+    ( cd "$tdir" && "$nim" c -d:mingw --cpu:amd64 -d:release --hints:off --verbosity:0 -o:"$tdir/win.exe" win.nim >/dev/null 2>&1 )
+    tc_check_bin "$tdir/win.exe" PE32+ "Nim cross-compiles Windows .exe files with winim" || fails=1
+  else
+    note "winim isn't installed — skipped the Windows test build (./${APP_CMD} toolchain nim windows)."
+  fi
+  rm -rf "$tdir"; return $fails
+}
+tc_nim_update() {
+  local p list=()
+  if [ "$(nim_ver)" != "$NIM_VERSION" ]; then tc_nim_setup || return 1
+  else section "Nim"; info "Nim $NIM_VERSION is the pinned version"; fi
+  for p in $NIM_PKGS_WINDOWS $NIM_PKGS_LINUX; do nim_pkg_installed "$p" && [[ " ${list[*]} " != *" $p "* ]] && list+=("$p"); done
+  [ "${#list[@]}" -gt 0 ] || return 0
+  section "Nim packages — update"
+  dry_or_run "Refreshing the nimble package list" "$(nim_cmd nimble)" refresh -y
+  for p in "${list[@]}"; do dry_or_run "nimble install $p (newest release)" "$(nim_cmd nimble)" install -y "$p"; done
+}
+
+# ── status + dispatcher ──────────────────────────────────────────
+tc_status() {
+  section "Dev toolchains"
+  local b n w l p
+  if command -v pipx >/dev/null 2>&1; then
+    mapfile -t b < <(pipx_broken)
+    if [ "${#b[@]}" -gt 0 ]; then kv warn pipx "$(pipx_ver) · $(pipx_count) apps · ${YELLOW}${#b[@]} broken${NC} (./${APP_CMD} toolchain pipx repair)"
+    else kv ok pipx "$(pipx_ver) · $(pipx_count) apps · all healthy"; fi
+  else kv bad pipx "not installed  (./${APP_CMD} toolchain pipx)"; fi
+  if command -v go >/dev/null 2>&1; then kv ok Go "$(go version | awk '{print $3}') · go install → $(home_rel "$GO_BIN")"
+  else kv bad Go "not installed  (./${APP_CMD} toolchain go)"; fi
+  if rust_installed; then
+    kv ok Rust "rustc $(rust_ver) via rustup · Windows target: $(rust_has_win && echo yes || echo "no (./${APP_CMD} toolchain rust windows)")"
+  elif command -v rustc >/dev/null 2>&1; then kv warn Rust "apt rustc $(rustc --version | awk '{print $2}') only — no rustup, so no extra targets  (./${APP_CMD} toolchain rust)"
+  else kv bad Rust "not installed  (./${APP_CMD} toolchain rust)"; fi
+  if [ -n "$(nim_ver)" ]; then
+    w=0; for p in $NIM_PKGS_WINDOWS; do nim_pkg_installed "$p" && w=$((w + 1)); done
+    l=0; for p in $NIM_PKGS_LINUX; do nim_pkg_installed "$p" && l=$((l + 1)); done
+    n="$(wc -w <<<"$NIM_PKGS_WINDOWS")"
+    kv "$([ "$(nim_ver)" = "$NIM_VERSION" ] && echo ok || echo warn)" Nim "$(nim_ver)$([ "$(nim_ver)" != "$NIM_VERSION" ] && echo " (pinned: $NIM_VERSION)") · Windows pkgs ${w}/${n} · Linux pkgs ${l}/$(wc -w <<<"$NIM_PKGS_LINUX")"
+  else kv bad Nim "not installed  (./${APP_CMD} toolchain nim)"; fi
+  if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then kv ok MinGW "x86_64-w64-mingw32-gcc $(x86_64-w64-mingw32-gcc -dumpversion 2>/dev/null) — Windows cross-compiler"
+  else kv warn MinGW "not installed — needed to build Windows binaries (installed with Rust's Windows target or Nim)"; fi
+  p="$(shell_block_state)"
+  if [ -n "$p" ]; then kv ok Shell "PATH block in ${p//+/ and } rc"; else kv warn Shell "no RedForge PATH block yet  (./${APP_CMD} toolchain shell)"; fi
+  echo ""
+}
+
+cmd_toolchain_help() {
+  cat <<EOF
+${CYAN}DEV TOOLCHAINS${NC}  ./${APP_CMD} toolchain <name> [action]
+  status                     Versions, health and shell integration of every toolchain (default)
+  all                        pipx + Go + Rust (+ Windows target) + Nim with both package sets
+  pipx [setup|upgrade|repair|install <app>…]
+                             setup: pipx, argcomplete, PATH · upgrade: pipx upgrade-all
+                             repair: reinstall apps broken by a Python upgrade · install: any PyPI name or git+URL
+  go                         golang-go + go-install directory on PATH
+  rust [setup|windows|update|verify]
+                             rustup + stable (pinned rustup-init) · windows: $RUST_WIN_TARGET + mingw-w64
+  nim [setup|windows|linux|add <pkg>…|update|verify]
+                             setup: Nim $NIM_VERSION + both package sets + test builds
+                             windows: $NIM_PKGS_WINDOWS
+                             linux:   $NIM_PKGS_LINUX
+  shell                      Write/refresh the PATH block in ~/.zshrc and ~/.bashrc
+EOF
+}
+
+cmd_toolchain() {
+  local what="${1:-status}" act="${2:-}"
+  case "$what" in
+    status|"") tc_status ;;
+    all)
+      report_begin
+      tc_pipx_setup; tc_go_setup; tc_rust_setup && tc_rust_windows
+      tc_nim_setup && tc_nim_packages windows; tc_nim_packages linux; [ "$DRY_RUN" = true ] || tc_nim_verify
+      run_report; tc_status ;;
+    pipx)
+      case "${act:-setup}" in
+        setup) tc_pipx_setup ;;
+        upgrade|update) tc_pipx_upgrade ;;
+        repair|fix) section "pipx — repair"; tc_pipx_repair ;;
+        install) shift 2; [ $# -gt 0 ] || { error "Usage: ./${APP_CMD} toolchain pipx install <app|git+url>…"; return 1; }
+                 local s; for s in "$@"; do tc_pipx_install "$s"; done ;;
+        *) cmd_toolchain_help; return 1 ;;
+      esac ;;
+    go|golang) tc_go_setup ;;
+    rust|rustup|cargo)
+      case "${act:-setup}" in
+        setup|install) tc_rust_setup ;;
+        windows|win) tc_rust_windows ;;
+        update|upgrade) tc_rust_update ;;
+        verify|test) section "Rust — test builds"; tc_rust_verify all ;;
+        *) cmd_toolchain_help; return 1 ;;
+      esac ;;
+    nim|nimble)
+      case "${act:-setup}" in
+        setup|install|all) tc_nim_setup && { tc_nim_packages windows; tc_nim_packages linux; [ "$DRY_RUN" = true ] || tc_nim_verify; } ;;
+        windows|win) tc_nim_packages windows ;;
+        linux) tc_nim_packages linux ;;
+        add) shift 2; [ $# -gt 0 ] || { error "Usage: ./${APP_CMD} toolchain nim add <nimble-package>…"; return 1; }; tc_nim_packages custom "$@" ;;
+        update|upgrade) tc_nim_update ;;
+        verify|test) tc_nim_verify ;;
+        *) cmd_toolchain_help; return 1 ;;
+      esac ;;
+    shell|path|paths) section "Shell PATH block"; shell_paths_install force ;;
+    help|-h|--help) cmd_toolchain_help ;;
+    *) error "Unknown toolchain: $what"; cmd_toolchain_help; return 1 ;;
+  esac
+}
+
+# ═════════════════════════════════════════════════════════════════
+# SYSTEM UPGRADE — Kali Linux / Parrot Security
+#
+#   preflight  disk space, repo entries, interrupted dpkg, held packages, apt lock
+#   refresh    apt-get update (a bad/expired Kali signing key is repaired and retried)
+#   plan       apt-get -s full-upgrade: upgrades, new, REMOVALS, download size,
+#              new kernel, Python minor-version change — shown before anything runs
+#   apply      full-upgrade → autoremove --purge → autoclean → headers for the new kernel
+#   after      pipx apps repaired if Python moved, reboot needed?, old kernels
+# Both distros are rolling Debian derivatives whose docs say full-upgrade
+# (dist-upgrade), not plain upgrade: plain upgrade holds back anything that
+# needs a new dependency or a removal, which is exactly how Kali/Parrot ship.
+# ═════════════════════════════════════════════════════════════════
+UPG_UP=0; UPG_NEW=0; UPG_RM=(); UPG_KERNEL=""; UPG_PY=""; UPG_DL=0; UPG_HELD=()
+
+os_pretty() { ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" ); }
+newest_kernel() { find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort -V | tail -n1; }
+py_minor() { python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }
+apt_lists_age_h() {
+  local n; n="$(stat -c %Y /var/lib/apt/lists/*Packages* 2>/dev/null | sort -n | tail -1)"
+  [ -n "$n" ] && echo $(( ($(date +%s) - n) / 3600 )) || echo "?"
+}
+
+upg_preflight() {
+  local check="$1" free
+  section "Preflight"
+  if [ "$DISTRO_SUPPORTED" = true ]; then kv ok System "$(os_pretty) · $(virt_label)"
+  else kv warn System "$(os_pretty) — not Kali/Parrot; treating it as plain Debian"; fi
+  free="$(df -Pm / | awk 'NR==2{print $4}')"
+  if [ "${free:-0}" -lt 3072 ]; then kv warn "Disk" "only $((free / 1024)) GB free on / — a large upgrade can need several GB (try: sudo apt-get clean)"
+  else kv ok "Disk" "$((free / 1024)) GB free on /"; fi
+  if is_kali; then
+    if kali_sources_file; then kv ok Repository "kali-rolling ($KALI_SRC_FILE)"
+    else kv warn Repository "no kali-rolling entry found — check /etc/apt/sources.list(.d) or run ./${APP_CMD} fix-missing"; fi
+  elif is_parrot; then
+    if grep -rqsiE '^[^#]*(deb |URIs:).*parrot' /etc/apt/sources.list /etc/apt/sources.list.d/; then kv ok Repository "Parrot repository configured"
+    else kv warn Repository "no Parrot repository entry found in /etc/apt/sources.list(.d)"; fi
+  fi
+  mapfile -t UPG_HELD < <(apt-mark showhold 2>/dev/null)
+  [ "${#UPG_HELD[@]}" -gt 0 ] && kv info "Held" "${#UPG_HELD[@]} package(s) held on purpose — they stay as they are: ${UPG_HELD[*]:0:6}"
+  if [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
+    kv warn dpkg "a previous install was interrupted"
+    if [ "$check" = true ]; then note "It will be finished first (dpkg --configure -a) when you run the upgrade."
+    else dry_or_run "Finishing the interrupted install (dpkg --configure -a)" sudo dpkg --configure -a; fi
+  else kv ok dpkg "no interrupted installs"; fi
+  [ "$check" = true ] || apt_wait_lock
+  return 0
+}
+
+upg_refresh() {
+  local log rc out
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would run: sudo apt-get update"; return 0; fi
+  log="$(mktemp)"
+  # shellcheck disable=SC2024  # the log is ours on purpose; apt itself runs as root
+  ( LC_ALL=C sudo apt-get update > "$log" 2>&1 ) & spinner $! "Refreshing package lists (apt-get update)" "$log"; rc=$?
+  out="$(cat "$log")"; rm -f "$log"; rf_log_open; rf_log "$out"
+  if grep -qE 'NO_PUBKEY|EXPKEYSIG|KEYEXPIRED|is not signed|invalid signature' <<<"$out"; then
+    warn "apt couldn't verify a repository signature."
+    if is_kali; then
+      note "Re-installing the Kali archive keyring (fingerprint-checked) and retrying…"
+      sys_kali_signingkey
+      log="$(mktemp)"
+      # shellcheck disable=SC2024
+      ( LC_ALL=C sudo apt-get update > "$log" 2>&1 ) & spinner $! "Refreshing package lists again" "$log"; rc=$?
+      out="$(cat "$log")"; rm -f "$log"
+    elif is_parrot; then
+      note "On Parrot: sudo apt-get install --reinstall parrot-archive-keyring   then run this again."
+    fi
+  fi
+  if [ "$rc" -ne 0 ] || grep -qE '^(E:|Err:)' <<<"$out"; then
+    error "apt-get update reported errors:"
+    grep -E '^(E:|Err:|W:)' <<<"$out" | head -n 8 | sed 's/^/      /'
+    return 1
+  fi
+  return 0
+}
+
+upg_plan() {
+  local sim old new
+  sim="$(LC_ALL=C apt-get -s -o Debug::NoLocking=1 full-upgrade 2>/dev/null)"
+  UPG_UP="$(grep -cE '^Inst [^ ]+ \[' <<<"$sim")"
+  UPG_NEW="$(grep -E '^Inst ' <<<"$sim" | grep -cvE '^Inst [^ ]+ \[')"
+  mapfile -t UPG_RM < <(sed -nE 's/^Remv ([^ ]+).*/\1/p' <<<"$sim")
+  UPG_KERNEL="$(sed -nE 's/^Inst (linux-image-[0-9][^ ]*) .*/\1/p' <<<"$sim" | head -1)"
+  UPG_PY=""
+  read -r old new < <(sed -nE 's/^Inst python3 \[([0-9]+\.[0-9]+)[^]]*\] \(([0-9]+\.[0-9]+).*/\1 \2/p' <<<"$sim")
+  [ -n "${old:-}" ] && [ "$old" != "$new" ] && UPG_PY="$old → $new"
+  UPG_DL="$(LC_ALL=C apt-get --print-uris -qq -o Debug::NoLocking=1 full-upgrade 2>/dev/null | awk '{s += $3} END {print s + 0}')"
+}
+
+upg_show_plan() {
+  local n=$(( UPG_UP + UPG_NEW + ${#UPG_RM[@]} )) r
+  section "Plan"
+  kv info "Upgrade" "${BOLD}${UPG_UP}${NC} package(s)"
+  kv info "Install" "${UPG_NEW} new package(s) (new dependencies)"
+  if [ "${#UPG_RM[@]}" -gt 0 ]; then kv warn "Remove" "${RED}${#UPG_RM[@]} package(s)${NC} — listed below, read them"
+  else kv ok "Remove" "nothing"; fi
+  [ "$n" -gt 0 ] && kv info "Download" "$(numfmt --to=iec --suffix=B "${UPG_DL:-0}" 2>/dev/null || echo "${UPG_DL} bytes")"
+  [ -n "$UPG_KERNEL" ] && kv warn "Kernel" "new kernel ${UPG_KERNEL#linux-image-} — reboot afterwards"
+  [ -n "$UPG_PY" ] && kv warn "Python" "$UPG_PY — pipx apps will be repaired automatically afterwards"
+  if [ "${#UPG_RM[@]}" -gt 0 ]; then
+    echo ""
+    for r in "${UPG_RM[@]:0:25}"; do echo -e "      ${RED}−${NC} $r"; done
+    [ "${#UPG_RM[@]}" -gt 25 ] && echo -e "      ${DIM}… and $(( ${#UPG_RM[@]} - 25 )) more${NC}"
+  fi
+  return 0
+}
+
+upg_apply() {
+  local py0 py1 k
+  py0="$(py_minor)"
+  section "Upgrade"
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would run: sudo apt-get -y full-upgrade (local config files kept)"
+    echo -e "${DIM}[dry-run]${NC} would run: sudo apt-get -y autoremove --purge, then sudo apt-get -y autoclean"
+    echo -e "${DIM}[dry-run]${NC} would add linux-headers for the newest kernel, repair broken pipx apps, and check whether a reboot is needed"
+    return 0
+  fi
+  run_step "Upgrading $(distro_label): ${UPG_UP} upgrades, ${UPG_NEW} new, ${#UPG_RM[@]} removals" sudo apt-get -y full-upgrade || {
+    error "The upgrade stopped part-way."
+    note "Fix it with: ./${APP_CMD} maintenance fixbroken   then run ./${APP_CMD} upgrade again (it carries on where it stopped)."
+    return 1
+  }
+  run_step "Removing packages nothing needs any more" sudo apt-get -y autoremove --purge
+  run_step "Clearing outdated downloaded .deb files" sudo apt-get -y autoclean
+  k="$(newest_kernel)"
+  if [ -n "$k" ] && ! dpkg -s "linux-headers-$k" >/dev/null 2>&1 && apt_available "linux-headers-$k"; then
+    sys_apt_ensure "linux-headers-$k"     # DKMS modules (VirtualBox/VMware guest, Wi-Fi, NVIDIA) rebuild against these
+  fi
+  py1="$(py_minor)"
+  if [ "$py0" != "$py1" ]; then section "Python $py0 → $py1"; tc_pipx_repair
+  else tc_pipx_repair quiet; fi
+  pipx_cache_clear; SCAN_DIRTY=1
+  return 0
+}
+
+upg_after() {
+  local k run old
+  section "Result"
+  kv ok System "$(os_pretty)"
+  k="$(newest_kernel)"; run="$(uname -r)"
+  if [ -f /run/reboot-required ] || { [ -n "$k" ] && [ "$k" != "$run" ]; }; then
+    kv warn Reboot "needed — running $run, newest installed ${k:-?}$([ -f /run/reboot-required.pkgs ] && echo " (for: $(sort -u /run/reboot-required.pkgs | head -5 | tr '\n' ' '))")"
+  else kv ok Reboot "not needed"; fi
+  old="$(dpkg-query -W -f='${Status} ${Package}\n' 'linux-image-[0-9]*' 2>/dev/null | awk '/^install ok installed/{print $4}' | grep -vc -- "$run")"
+  [ "${old:-0}" -gt 1 ] && kv info "Old kernels" "$old installed besides the running one — 'sudo apt-get autoremove --purge' clears the ones apt no longer needs after you reboot"
+  [ -n "$RF_LOG" ] && kv info Log "$RF_LOG"
+  return 0
+}
+
+cmd_upgrade_help() {
+  cat <<EOF
+${CYAN}SYSTEM UPGRADE${NC}  ./${APP_CMD} upgrade [--check] [--no-refresh] [--yes]
+  (no option)     Preflight, apt update, show the plan (upgrades, removals, download size,
+                  new kernel, Python change), ask, then full-upgrade + autoremove + autoclean,
+                  kernel headers, pipx repair and a reboot check
+  --check         Preview only — refreshes the lists and shows the plan, changes nothing
+  --no-refresh    Use the current package lists (no apt-get update)
+  --yes           Don't ask (needed when not on a terminal)
+EOF
+}
+
+cmd_upgrade() {
+  local check=false refresh=true a ans n
+  for a in "$@"; do
+    case "$a" in
+      --check|check|preview|-n) check=true ;;
+      --no-refresh) refresh=false ;;
+      -h|--help|help) cmd_upgrade_help; return 0 ;;
+      *) error "Unknown option: $a"; cmd_upgrade_help; return 1 ;;
+    esac
+  done
+  if [ "$check" = true ]; then
+    echo -e "${BOLD}System upgrade preview${NC} ${DIM}— $(distro_label) · nothing will be changed${NC}"
+  else
+    echo -e "${BOLD}System upgrade${NC} ${DIM}— $(distro_label)${NC}"
+  fi
+  if [ "$refresh" = true ] && [ "$check" = true ] && [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null && [ ! -t 0 ]; then
+    refresh=false; warn "No sudo without a password here — using the current package lists ($(apt_lists_age_h) h old)."
+  fi
+  [ "$refresh" = true ] && ensure_sudo
+  upg_preflight "$check"
+  if [ "$refresh" = true ]; then upg_refresh || return 1
+  else note "Package lists are $(apt_lists_age_h) h old (--no-refresh)."; fi
+  upg_plan; upg_show_plan
+  n=$(( UPG_UP + UPG_NEW + ${#UPG_RM[@]} ))
+  if [ "$n" -eq 0 ]; then
+    echo ""; info "$(distro_label) is up to date."
+    [ "$check" = true ] || upg_after
+    return 0
+  fi
+  if [ "$check" = true ]; then echo ""; note "Preview only. Apply it with: ./${APP_CMD} upgrade"; return 0; fi
+  if [ "$DRY_RUN" != true ] && [ "$ASSUME_YES" != true ]; then
+    if [ ! -t 0 ]; then error "Not a terminal — re-run with --yes to apply the upgrade unattended."; return 1; fi
+    echo ""
+    if [ "${#UPG_RM[@]}" -gt 0 ]; then
+      read -rp "$(echo -e "${YELLOW}?${NC} This removes ${RED}${#UPG_RM[@]}${NC} package(s). Type ${BOLD}yes${NC} to upgrade: ")" ans
+      [ "$ans" = yes ] || { warn "Cancelled — nothing changed."; return 0; }
+    else
+      read -rp "$(echo -e "${CYAN}?${NC} Upgrade ${n} package(s) now? [y/N]: ")" ans
+      [[ "$ans" =~ ^[Yy]$ ]] || { warn "Cancelled — nothing changed."; return 0; }
+    fi
+  fi
+  upg_apply || return 1
+  [ "$DRY_RUN" = true ] || upg_after
+}
+
+# ═════════════════════════════════════════════════════════════════
+# MENUS for the two modules above
+# ═════════════════════════════════════════════════════════════════
+# multi-select picker for one Nim package set; Enter installs the ticked ones
+nim_pkg_picker() {
+  local set="$1" list p picks=() i
+  [ "$set" = windows ] && list="$NIM_PKGS_WINDOWS" || list="$NIM_PKGS_LINUX"
+  ui_reset
+  UI_HDRFN=ui_header_main; UI_TITLE="Nim packages for ${set^}"
+  for p in $list; do
+    if nim_pkg_installed "$p"; then ui_item "$p" "$p" "${NIM_PKG_DESC[$p]:-}" "✓ installed" "$GREEN" 0 1
+    else ui_item "$p" "$p" "${NIM_PKG_DESC[$p]:-}" "○ not installed" "$DIM" 1 0; fi
+  done
+  UI_MODE=multi
+  UI_HINT="↑↓ move · space tick · a all missing · n none · enter install · esc back"
+  ui_run
+  [ "$UI_RET" = enter ] || return 1   # Esc: straight back to the menu, no "press Enter"
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && picks+=("${UI_VAL[$i]}"); done
+  clear 2>/dev/null || true
+  [ "${#picks[@]}" -gt 0 ] || { warn "Nothing ticked."; return 0; }
+  tc_nim_packages custom "${picks[@]}"
+}
+
+toolchain_menu_ui() {
+  local start="" q pv gv rv nv sb broken nw nl p
+  while true; do
+    pv="$(pipx_ver)"; gv="$(command -v go >/dev/null 2>&1 && go version | awk '{print $3}')"
+    rv="$(rust_installed && rust_ver)"; nv="$(nim_ver)"; sb="$(shell_block_state)"
+    broken="$(command -v pipx >/dev/null 2>&1 && pipx_broken | grep -c .)"
+    nw=0; for p in $NIM_PKGS_WINDOWS; do nim_pkg_installed "$p" && nw=$((nw + 1)); done
+    nl=0; for p in $NIM_PKGS_LINUX; do nim_pkg_installed "$p" && nl=$((nl + 1)); done
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="Dev toolchains"
+    ui_head "OVERVIEW"
+    ui_item "Show status" status "Versions, health and shell integration of pipx, Go, Rust and Nim. Changes nothing." "" ""
+    ui_item "Set up everything" all "pipx, Go, Rust with the Windows target, Nim with the Windows and Linux packages, and the shell PATH block." "" ""
+    ui_head "PYTHON APPS (PIPX)"
+    ui_item "Set up pipx" pipx_setup "pipx + argcomplete from apt, ~/.local/bin on PATH and pipx <Tab> completion in zsh and bash." "${pv:-✘}" "$([ -n "$pv" ] && echo "$GREEN" || echo "$DIM")"
+    ui_item "Upgrade all pipx apps" pipx_up "pipx upgrade-all — every app to its newest release." "" ""
+    ui_item "Repair apps after a Python upgrade" pipx_fix "Reinstalls apps whose virtualenv points at a Python that no longer exists (happens when Kali/Parrot move to a new Python)." "${broken:-0} broken" "$([ "${broken:-0}" -gt 0 ] && echo "$YELLOW" || echo "$DIM")"
+    ui_item "Install a Python app…" pipx_inst "Any PyPI name or git+https://… URL, in its own virtualenv." "" ""
+    ui_head "GO"
+    ui_item "Set up Go" go_setup "golang-go from apt; the go-install directory ($(home_rel "$GO_BIN")) on PATH." "${gv:-✘}" "$([ -n "$gv" ] && echo "$GREEN" || echo "$DIM")"
+    ui_head "RUST"
+    ui_item "Install Rust (rustup, stable)" rust_setup "Pinned rustup-init into ~/.cargo for your user, added to your shell, then a test build." "${rv:-✘}" "$([ -n "$rv" ] && echo "$GREEN" || echo "$DIM")"
+    ui_item "Add the Windows target" rust_win "$RUST_WIN_TARGET + mingw-w64, then test-builds a Windows .exe." "$(rust_has_win && echo "✓ added" || echo "○")" "$(rust_has_win && echo "$GREEN" || echo "$DIM")"
+    ui_item "Update Rust" rust_up "rustup self update + rustup update." "" ""
+    ui_head "NIM"
+    ui_item "Install Nim $NIM_VERSION" nim_setup "Pinned upstream build in ~/.local/share/nim, gcc and mingw-w64 for Windows cross-compiling, both package sets, then test builds." "${nv:-✘}" "$([ "$nv" = "$NIM_VERSION" ] && echo "$GREEN" || echo "$DIM")"
+    ui_item "Packages for Windows…" nim_win "Pick from: $NIM_PKGS_WINDOWS" "${nw}/$(wc -w <<<"$NIM_PKGS_WINDOWS")" "$DIM"
+    ui_item "Packages for Linux…" nim_lin "Pick from: $NIM_PKGS_LINUX" "${nl}/$(wc -w <<<"$NIM_PKGS_LINUX")" "$DIM"
+    ui_item "Add any nimble package…" nim_add "Type one or more nimble package names." "" ""
+    ui_item "Test-build Linux + Windows binaries" nim_verify "Compiles a Linux binary and a winim Windows .exe to prove the toolchain works." "" ""
+    ui_item "Update Nim + packages" nim_up "Moves to the pinned Nim version if it changed and refreshes installed packages." "" ""
+    ui_head "SHELL"
+    ui_item "Put toolchains on your shell PATH" shell "One managed block in ~/.zshrc and ~/.bashrc (backed up first)." "${sb:-○}" "$([ -n "$sb" ] && echo "$GREEN" || echo "$DIM")"
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter run · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; clear 2>/dev/null || true
+    case "${UI_VAL[$UI_PICK]}" in
+      status)     tc_status; pauseenter ;;
+      all)        cmd_toolchain all; pauseenter ;;
+      pipx_setup) tc_pipx_setup; pauseenter ;;
+      pipx_up)    tc_pipx_upgrade; pauseenter ;;
+      pipx_fix)   section "pipx — repair"; tc_pipx_repair; pauseenter ;;
+      pipx_inst)  read -rp "$(echo -e "${CYAN}?${NC} PyPI name or git+https URL: ")" q; [ -n "$q" ] && tc_pipx_install "$q"; pauseenter ;;
+      go_setup)   tc_go_setup; pauseenter ;;
+      rust_setup) tc_rust_setup; pauseenter ;;
+      rust_win)   tc_rust_windows; pauseenter ;;
+      rust_up)    tc_rust_update; pauseenter ;;
+      nim_setup)  cmd_toolchain nim setup; pauseenter ;;
+      nim_win)    nim_pkg_picker windows && pauseenter ;;
+      nim_lin)    nim_pkg_picker linux && pauseenter ;;
+      nim_add)    read -rp "$(echo -e "${CYAN}?${NC} nimble package name(s): ")" q; [ -n "$q" ] && { read -ra _p <<<"$q"; tc_nim_packages custom "${_p[@]}"; }; pauseenter ;;
+      nim_verify) tc_nim_verify; pauseenter ;;
+      nim_up)     tc_nim_update; pauseenter ;;
+      shell)      section "Shell PATH block"; shell_paths_install force; pauseenter ;;
+      back)       return 0 ;;
+    esac
+  done
+}
+
 system_menu_ui() {
   local start=""
   while true; do
@@ -5489,7 +6974,9 @@ system_menu_ui() {
     ui_item "apt --fix-broken install" a_fixbroken "Repair interrupted or broken installs." "" ""
     ui_item "All of the above" a_all "update, upgrade, autoremove, then fix-broken." "" ""
     ui_head "FIXES"
-    ui_item "Upgrade (sources + headers + upgrade + guest additions)" f_upgrade "Full system upgrade with the fixes this script applies." "" ""
+    ui_item "Upgrade $(distro_short) (full-upgrade, with plan)" f_upgrade "Preflight, plan (removals, kernel, Python), full-upgrade, cleanup, headers, pipx repair, reboot check." "" ""
+    ui_item "Preview the $(distro_short) upgrade" f_upcheck "Refreshes the package lists and shows what an upgrade would change. Changes nothing." "" ""
+    ui_item "Re-sync kernel headers + guest additions" f_headers "Sources fix, headers for every installed kernel, apt upgrade, then guest additions — for a VM whose shared folders/clipboard broke." "" ""
     ui_item "Reconfigure timezone" f_tz "" "" ""
     ui_item "Reconfigure keyboard" f_kb "" "" ""
     ui_item "Lin/WinPEAS → /opt" f_peas "Copy linPEAS/winPEAS into /opt." "" ""
@@ -5513,7 +7000,9 @@ system_menu_ui() {
       a_autoremove) sys_apt_autoremove; pauseenter ;;
       a_fixbroken) sys_apt_fixbroken; pauseenter ;;
       a_all)      sys_apt_update; sys_apt_upgrade; sys_apt_autoremove; sys_apt_fixbroken; pauseenter ;;
-      f_upgrade)  sys_fix_upgrade; pauseenter ;;
+      f_upgrade)  cmd_upgrade; pauseenter ;;
+      f_headers)  sys_fix_upgrade; pauseenter ;;
+      f_upcheck)  cmd_upgrade --check; pauseenter ;;
       f_tz)       sys_fix_timezone; pauseenter ;;
       f_kb)       sys_fix_keyboard; pauseenter ;;
       f_peas)     sys_install_peas_opt; pauseenter ;;
@@ -5525,6 +7014,15 @@ system_menu_ui() {
   done
 }
 
+distro_short() { case "$DISTRO_ID" in kali) echo Kali ;; parrot) echo Parrot ;; *) echo "the system" ;; esac; }
+# "3/4" — how many of pipx, Go, Rust (rustup), Nim are installed
+tc_summary() {
+  local n=0
+  command -v pipx >/dev/null 2>&1 && n=$((n + 1)); command -v go >/dev/null 2>&1 && n=$((n + 1))
+  rust_installed && n=$((n + 1)); [ -n "$(nim_ver)" ] && n=$((n + 1))
+  echo "$n/4"
+}
+
 # ── main menu ──
 main_menu_ui() {
   local cat ci ct n inst start="" q
@@ -5534,23 +7032,27 @@ main_menu_ui() {
     ui_reset
     UI_HDRFN=ui_header_main
     ui_head "SETUP"
-    ui_item "$NEWSYS_LABEL" newvm "First run: signing key, sources, dev packages, rockyou, go/pipx, docker compose, Chrome/Ghidra/VS Code, core tools, then your toolset and guest tools / hardware setup." "first run" "$DIM"
+    ui_item "$NEWSYS_LABEL" newvm "First run: signing key, sources, dev packages, rockyou, shell PATH, docker compose, Chrome/Ghidra/VS Code, core tools, then your toolset and guest tools / hardware setup." "first run" "$DIM"
     ui_item "My toolset" toolset "Install, modify or run an engagement install (toolset first, then extras). Currently ${n} tools, ${inst} installed." "${inst}/${n}" "$GREEN"
-    ui_item "Check for outdated tools" outdated "Compares what you installed against apt, PyPI, git pins and Go versions. Read-only." "" ""
-    ui_item "Update outdated tools" update "Finds outdated tools, then lets you tick which ones to update (apt, pipx, git clones, Go)." "" ""
     ui_head "TOOLS BY CATEGORY"
     for cat in "${CATEGORY_KEYS[@]}"; do
       IFS=/ read -r ci ct <<<"${SCAN_CAT_COUNTS[$(cat_index "$cat")]}"
       local col="$DIM"; [ "$ci" -gt 0 ] && col="$YELLOW"; [ "$ci" -eq "$ct" ] && col="$GREEN"
       ui_item "${CATEGORY_LABEL[$cat]}" "cat:$cat" "Browse ${ct} tools — tick several and install them together. ${ci} already installed." "${ci}/${ct}" "$col"
     done
+    ui_head "KEEP CURRENT"
+    ui_item "Upgrade $(distro_short) (system packages)" sysup "Preflight, apt update, then shows the plan (upgrades, removals, download size, new kernel, Python change) and asks before a full-upgrade. Cleans up, repairs pipx apps and says if a reboot is needed." "" ""
+    ui_item "Check for outdated tools" outdated "Compares what you installed against apt, PyPI, git pins and Go versions. Read-only." "" ""
+    ui_item "Update outdated tools" update "Finds outdated tools, then lets you tick which ones to update (apt, pipx, git clones, Go)." "" ""
+    ui_head "DEV TOOLCHAINS"
+    ui_item "pipx · Go · Rust · Nim" dev "Python apps (pipx), Go, Rust with a Windows target, Nim with Windows-API (winim) and Linux packages — plus the shell PATH for all of them." "$(tc_summary)" "$DIM"
     ui_head "SYSTEM & MORE"
     ui_item "System & maintenance" maint "Fix missing, VM guest tools / hardware, apt maintenance, mirror speedtest, Docker/Podman, identity, root login, timezone, keyboard." "" ""
+    ui_item "Shell — prompt style, colors, extras" shell "Pick a prompt style and color theme with a live preview (Classic, Exegol, Pentest HUD, Minimal, Powerline, Starship), plus extras. Autosuggestions, fzf and history always. Backs up ~/.zshrc first." "$(shell_conf_load; echo "$PROMPT_STYLE")" "$DIM"
+    ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
+    ui_item "Doctor (environment check)" doctor "Distro, platform, containers, toolchains, Impacket and key dependencies." "" ""
     ui_item "Install EVERYTHING" all "Installs every tool in every category. Takes a long time." "" ""
     ui_item "Uninstall a tool" uninstall "Remove an installed tool (asks first)." "" ""
-    ui_item "Configure shell (Exegol-style zsh)" shell "Autosuggestions, fzf, history and prompt. Backs up ~/.zshrc first." "" ""
-    ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to the backup taken before 'shell'." "" ""
-    ui_item "Doctor (environment check)" doctor "Distro, platform, containers, Impacket and key dependencies." "" ""
     ui_item "Help" help "All commands and options." "" ""
     ui_item "Quit" quit "" "" ""
     UI_KEYS="/"; UI_START="$start"
@@ -5568,6 +7070,8 @@ main_menu_ui() {
       toolset)   toolset_menu_ui ;;
       outdated)  cmd_outdated; pauseenter ;;
       update)    update_menu_ui ;;
+      sysup)     cmd_upgrade; SCAN_DIRTY=1; pauseenter ;;
+      dev)       toolchain_menu_ui; SCAN_DIRTY=1 ;;
       maint)     system_menu_ui ;;
       all)
         read -rp "$(echo -e "${CYAN}?${NC} Install EVERY tool in EVERY category? (${SCAN_INST}/${SCAN_TOTAL} already installed) This takes a while. [y/N]: ")" q
@@ -5629,7 +7133,8 @@ main_menu() {
     _mrow '=' "Fastest-mirror speedtest"      E "Enable root login (opt-in)"
     _mrow C "Docker / Podman setup"         I "Identity (new user + hostname)"
     _mrow T "My toolset (install / list)"   O "Outdated tools check"
-    printf "  ${GREEN}%s)${NC} %s\n" P "Update outdated tools"
+    _mrow P "Update outdated tools"          K "Upgrade $(distro_short) (system)"
+    _mrow L "Dev toolchains (pipx/Go/Rust/Nim)" V "Preview the system upgrade"
 
     echo -e "\n${CYAN}TOOL CATEGORIES${NC}"
     i=1
@@ -5639,7 +7144,7 @@ main_menu() {
     done
 
     echo ""
-    echo -e "  ${YELLOW}A)${NC} Install EVERYTHING    ${YELLOW}S)${NC} Configure shell    ${YELLOW}R)${NC} Restore ~/.zshrc"
+    echo -e "  ${YELLOW}A)${NC} Install EVERYTHING    ${YELLOW}S)${NC} Shell / prompt     ${YELLOW}R)${NC} Restore ~/.zshrc"
     echo -e "  ${YELLOW}U)${NC} Uninstall a tool      ${YELLOW}D)${NC} Doctor (env check)  ${YELLOW}?)${NC} Help   ${YELLOW}Q)${NC} Quit"
     echo -e "  ${DIM}Tip: type /name to search for a tool, e.g. /kerberos${NC}"
     echo ""
@@ -5656,6 +7161,9 @@ main_menu() {
       [Tt]) report_begin; sys_my_toolset; run_report; SCAN_DIRTY=1; pauseenter ;;
       [Oo]) cmd_outdated; pauseenter ;;
       [Pp]) cmd_update; pauseenter ;;
+      [Kk]) cmd_upgrade; SCAN_DIRTY=1; pauseenter ;;
+      [Vv]) cmd_upgrade --check; pauseenter ;;
+      [Ll]) tc_status; cmd_toolchain_help; pauseenter ;;
       [Uu]) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
       [Ff]) SCAN_DIRTY=1; report_begin; sys_fix_missing; run_report; pauseenter ;;
       [Gg]) SCAN_DIRTY=1; sys_vm_guest_tools; pauseenter ;;
@@ -5981,6 +7489,11 @@ _resolve_dl() {   # <alias-url> → "<immutable-url> <sha256>"
     [ -n "$c" ] || return 1
     res="${alias%%://*}://$(sed -E 's#^https://([^/]+)/.*#\1#' <<<"$alias")/$o/$r/"
     [[ "$alias" == *raw.githubusercontent.com* ]] && res="${res}${c}/${path}" || res="${res}raw/${c}/${path}"
+  elif [[ "$alias" =~ ^https://static\.rust-lang\.org/rustup/dist/([^/]+)/rustup-init$ ]]; then
+    local target="${BASH_REMATCH[1]}" v
+    v="$(curl -fsSL https://static.rust-lang.org/rustup/release-stable.toml | sed -nE "s/^version *= *['\"]([^'\"]+)['\"].*/\1/p")"
+    [ -n "$v" ] || return 1
+    res="https://static.rust-lang.org/rustup/archive/$v/$target/rustup-init"
   else
     res="$alias"
   fi
@@ -6117,7 +7630,7 @@ _uninst_path_ok() {
   local p; p="$(realpath -m -- "$1" 2>/dev/null)" || return 1
   case "$p" in
     "$TOOLS_DIR"/windows-bins|"$TOOLS_DIR"/windows-scripts|"$TOOLS_DIR"/shells) return 1 ;;
-    "$TOOLS_DIR"/?*|"$HOME"/.local/bin/?*|"$HOME"/.local/share/?*|"$HOME"/go/bin/?*|"$HOME"/.cargo/bin/?*|/usr/local/bin/?*) return 0 ;;
+    "$TOOLS_DIR"/?*|"$HOME"/.local/bin/?*|"$HOME"/.local/share/?*|"$HOME"/go/bin/?*|"$GO_BIN"/?*|"$HOME"/.cargo/bin/?*|/usr/local/bin/?*) return 0 ;;
   esac
   return 1
 }
@@ -6162,7 +7675,7 @@ _uninst_rm() {
   [[ "$(realpath -m -- "$target")" == /usr/local/bin/* ]] && sudo_cmd="sudo"
   # symlinks that point into what we're about to remove
   if [ "$DRY_RUN" != true ]; then
-    for l in "$HOME/.local/bin"/* /usr/local/bin/* "$HOME/go/bin"/*; do
+    for l in "$HOME/.local/bin"/* /usr/local/bin/* "$GO_BIN"/*; do
       [ -L "$l" ] || continue
       t="$(readlink -f "$l" 2>/dev/null)"
       case "$t" in "$(realpath -m -- "$target")"|"$(realpath -m -- "$target")"/*) 
@@ -6291,6 +7804,8 @@ load_my_toolset
 case "${1:-}" in
   menu|"") main_menu ;;
   outdated) shift; cmd_outdated "$@" ;;
+  upgrade|system-upgrade|full-upgrade) shift; banner; cmd_upgrade "$@" ;;
+  toolchain|toolchains|dev) shift; banner; cmd_toolchain "$@" ;;
   update) shift; cmd_update "$@" ;;
   state) shift; cmd_state "$@" ;;
   pins) shift; cmd_pins "$@" ;;
@@ -6333,9 +7848,10 @@ case "${1:-}" in
   shell)
     case "${2:-}" in
       restore) cmd_shell_restore ;;
-      "") cmd_shell ;;
+      styles|themes|preview) banner; cmd_shell_styles ;;
+      ""|--*) shift; cmd_shell "$@" ;;
       *)
-        error "Usage: ./${APP_CMD} shell [restore]"
+        error "Usage: ./${APP_CMD} shell [styles|restore] [--style <s>] [--theme <t>] [--preset <p>] [--extras <list>]"
         exit 1
         ;;
     esac

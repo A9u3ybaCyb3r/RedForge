@@ -3,6 +3,7 @@
 #
 #   ci/run-tests.sh              offline tests (default; safe anywhere, needs no root or network)
 #   RF_TEST_NETWORK=1 ci/run-tests.sh   also run the network tests (real git/pipx/PyPI updates in a temp HOME)
+#   RF_TEST_TOOLCHAINS=1 (with network)  also really install Nim + Rust in the temp HOME and test-build Linux/Windows binaries
 #   ci/run-tests.sh static|cli|ui|network      run one group
 #
 # Every test runs with HOME, XDG_CONFIG_HOME, GOPATH and GOCACHE pointed at a throw-away
@@ -22,7 +23,7 @@ section() { echo; echo "── $1 ──"; }
 
 # fresh sandbox per test group; never inherits the caller's HOME/GOPATH
 new_home() { cleanup; T="$(mktemp -d /tmp/rf-test-XXXXXX)"; mkdir -p "$T/.config"; }
-rf() { env HOME="$T" XDG_CONFIG_HOME="$T/.config" GOPATH="$T/go" GOCACHE="$T/.cache/go" GOMODCACHE="$T/go/pkg/mod" \
+rf() { env -u CARGO_HOME -u RUSTUP_HOME -u NIMBLE_DIR -u GOBIN HOME="$T" XDG_CONFIG_HOME="$T/.config" GOPATH="$T/go" GOCACHE="$T/.cache/go" GOMODCACHE="$T/go/pkg/mod" \
         NO_TUI=1 bash "$RF" --no-color "$@" </dev/null 2>&1; }
 # Go marks its module cache read-only, so make the sandbox writable before deleting it.
 cleanup() { local d; for d in "${T:-}" "${T2:-}"; do [ -n "$d" ] && [ -d "$d" ] && { chmod -R u+w "$d" 2>/dev/null; rm -rf "$d"; }; done; }
@@ -148,6 +149,87 @@ PY
   section "update safety"
   OUT="$(rf update nosuchtool)";   assert_has "update rejects unknown names" 'Unknown category or tool'
   OUT="$(rf outdated nosuchtool)"; assert_has "outdated rejects unknown names" 'Unknown category or tool'
+
+  section "dev toolchains"
+  OUT="$(rf toolchain)";           assert_has "toolchain status lists pipx, Go, Rust, Nim and the shell block" 'pipx.*'$'\n''.*Go.*'$'\n''.*Rust.*'$'\n''.*Nim'
+  assert_lacks "toolchain status has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf toolchain help)";      assert_has "toolchain help documents nim windows/linux sets" 'winim' 
+  OUT="$(rf toolchain bogus)";     assert_has "toolchain rejects unknown names" 'Unknown toolchain'
+  OUT="$(rf --dry-run toolchain all)"
+  assert_lacks "dry-run toolchain all has no runtime errors" "$BAD_PATTERN"
+  assert_has   "dry-run toolchain all plans rustup from a pinned rustup-init" 'rustup-init \(sha256-pinned'
+  assert_has   "dry-run toolchain all plans the pinned Nim build" 'nim-[0-9.]+-linux_.*sha256-pinned'
+  assert_has   "dry-run toolchain all plans winim and cligen" 'nimble install -y winim' 
+  assert_has   "dry-run toolchain all plans the Linux set" 'nimble install -y cligen'
+  OUT="$(rf --dry-run toolchain nim add 'bad;name')"; assert_has "nimble package names are validated" 'Not a valid nimble package name'
+  local leaked=""; for p in .zshrc .bashrc .cargo .rustup .local/share/nim .nimble; do [ -e "$T/$p" ] && leaked+="$p "; done
+  [ -z "$leaked" ] && ok "dry-run toolchain all touched nothing (rc files, ~/.cargo, ~/.rustup, Nim, nimble)" || nok "dry-run toolchain all touched nothing" "left behind: $leaked"
+
+  section "shell PATH block (real write, sandbox HOME)"
+  printf 'alias ll="ls -l"\nexport KEEP_ME=1\n' > "$T/.bashrc"; : > "$T/.zshrc"
+  OUT="$(rf toolchain shell)";     assert_has "toolchain shell writes the block" 'PATH block written to ~/.bashrc'
+  grep -qxF 'export KEEP_ME=1' "$T/.bashrc" && ok "existing ~/.bashrc lines are kept" || nok "existing ~/.bashrc lines are kept" "$(cat "$T/.bashrc")"
+  [ "$(grep -c '^# >>> redforge paths >>>' "$T/.bashrc")" = 1 ] && ok "exactly one block" || nok "exactly one block" "$(cat "$T/.bashrc")"
+  ls "$T"/.bashrc.bak.* >/dev/null 2>&1 && ok "a backup is taken before changing ~/.bashrc" || nok "a backup is taken before changing ~/.bashrc"
+  local sum1 sum2; sum1="$(md5sum < "$T/.bashrc")"; OUT="$(rf toolchain shell)"; sum2="$(md5sum < "$T/.bashrc")"
+  [ "$sum1" = "$sum2" ] && ok "re-running changes nothing (idempotent)" || nok "re-running changes nothing (idempotent)" "$(cat "$T/.bashrc")"
+  OUT="$(env -i HOME="$T" PATH=/usr/bin:/bin bash -c 'source "$HOME/.bashrc" && echo "$PATH"' 2>&1)"
+  assert_has   "the block puts ~/.local/bin and the go-install dir on PATH in bash" "$T/.local/bin"
+  assert_lacks "sourcing the block in bash prints no errors" 'error|not found|unexpected'
+  if command -v zsh >/dev/null 2>&1; then
+    OUT="$(env -i HOME="$T" PATH=/usr/bin:/bin zsh -c 'source "$HOME/.zshrc" && echo "$PATH"' 2>&1)"
+    assert_has   "the block works in zsh" "$T/.local/bin"
+    assert_lacks "sourcing the block in zsh prints no errors" 'error|not found|unexpected|parse'
+  else skip "zsh not installed"; fi
+
+  section "shell prompt styles"
+  OUT="$(rf shell styles)"
+  assert_lacks "shell styles has no runtime errors" "$BAD_PATTERN"
+  assert_has   "shell styles renders the classic frame" '┌──\(.*💀'
+  assert_has   "shell styles renders the HUD with VPN IP and target" 'vpn 10\.10\.14\.7.*target 10\.129\.2\.5'
+  assert_has   "shell styles lists the color themes" 'matrix +Green on black'
+  # red is reserved for errors while typing: no theme may color commands, flags or separators red
+  local hl_red
+  hl_red="$(bash -c "source <(sed -n '/^declare -A PROMPT_THEME_COLORS/,/^)/p' '$RF'); source <(sed -n '/^prompt_hl_styles() {/,/^}/p' '$RF')
+    for t in \${!PROMPT_THEME_COLORS[@]}; do prompt_hl_styles \$t | grep -E '^(command|alias|builtin|precommand|single-hyphen-option|double-hyphen-option|commandseparator)=' \
+      | grep -E 'fg=(red|196|160|124|88|9)(,|\$)' | sed \"s/^/\$t: /\"; done" 2>&1)"
+  [ -z "$hl_red" ] && ok "no theme types commands, flags or separators in red (red = error)" || nok "typing colors use red outside errors" "$hl_red"
+  OUT="$(rf shell --style bogus)"; assert_has "shell rejects an unknown style" 'Unknown style'
+  OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
+  OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
+  rm -f "$T/.zshrc"
+  OUT="$(rf --dry-run shell --style hud --theme blue-team --extras none)"
+  assert_has "dry-run shell describes the chosen style" "would write prompt style 'hud' in theme 'blue-team'"
+  [ ! -e "$T/.zshrc" ] && [ ! -e "$T/.config/redforge/shell.conf" ] && ok "dry-run shell writes nothing" || nok "dry-run shell writes nothing" "$(ls -a "$T" "$T/.config/redforge" 2>&1)"
+  if command -v zsh >/dev/null 2>&1 && command -v fzf >/dev/null 2>&1 && dpkg -s zsh-autosuggestions zsh-syntax-highlighting >/dev/null 2>&1; then
+    printf 'alias keepme=true\n# pimpmypentest-exegol-prompt-start\nPROMPT=old\n# pimpmypentest-exegol-prompt-end\n' > "$T/.zshrc"
+    OUT="$(rf shell --style exegol --theme red-team --extras helpers)"
+    assert_lacks "shell (real write) has no runtime errors" "$BAD_PATTERN"
+    assert_has   "shell replaces blocks from the older script name" 'older version of this script'
+    [ "$(grep -c '^# redforge-prompt-start' "$T/.zshrc")" = 1 ] && ! grep -q pimpmypentest "$T/.zshrc" && grep -qx 'alias keepme=true' "$T/.zshrc" \
+      && ok "one prompt block, legacy block gone, other lines kept" || nok "one prompt block, legacy block gone, other lines kept" "$(cat "$T/.zshrc")"
+    grep -qx 'STYLE="exegol"' "$T/.config/redforge/shell.conf" && ok "choice saved to shell.conf" || nok "choice saved to shell.conf" "$(cat "$T/.config/redforge/shell.conf" 2>&1)"
+    OUT="$(env -i HOME="$T" TERM=xterm-256color PATH=/usr/bin:/bin zsh -c 'source "$HOME/.zshrc"; print -P -- "$PROMPT"; whence -w settarget serve listen' 2>&1)"
+    assert_has   "the Exegol prompt renders with a timestamp in zsh" '\[[A-Z][a-z]{2} [0-9]{2}, [0-9]{4} - [0-9:]{8}'
+    assert_has   "the helpers extra defines serve/listen/settarget" 'serve: function'
+    OUT="$(rf shell --style minimal)"
+    [ "$(grep -c '^# redforge-prompt-start' "$T/.zshrc")" = 1 ] && grep -q '^# style: minimal' "$T/.zshrc" && ok "switching style replaces the block (still one)" || nok "switching style replaces the block" "$(cat "$T/.zshrc")"
+    ls "$T"/.zshrc.bak.* >/dev/null 2>&1 && ok "a ~/.zshrc backup is taken" || nok "a ~/.zshrc backup is taken"
+  else skip "shell real write (zsh, fzf or zsh plugins not installed)"; fi
+
+  section "system upgrade (preview only)"
+  OUT="$(rf upgrade --help)";      assert_has "upgrade --help explains --check" '\-\-check'
+  OUT="$(rf upgrade --bogus)";     assert_has "upgrade rejects unknown options" 'Unknown option'
+  OUT="$(rf upgrade --check --no-refresh)"
+  assert_lacks "upgrade --check has no runtime errors" "$BAD_PATTERN"
+  assert_has   "upgrade --check shows preflight and plan" 'Preflight'
+  assert_has   "upgrade --check reports a plan or up to date" 'Plan|up to date'
+  assert_has   "upgrade --check never applies anything" 'Preview only|up to date'
+  OUT="$(rf upgrade --no-refresh)"
+  if grep -q 'up to date' <<<"$OUT"; then skip "upgrade refusal (nothing to upgrade on this host)"
+  else assert_has "upgrade without --yes on a non-terminal refuses" 'Not a terminal'; fi
+  OUT="$(rf --dry-run upgrade --no-refresh)"
+  assert_lacks "dry-run upgrade has no runtime errors" "$BAD_PATTERN"
 }
 
 # ═════════════════════════════════════════════════════════════════
@@ -195,6 +277,18 @@ network_tests() {
     OUT="$(rf outdated webanalyze)"; assert_has "go: an old build is reported outdated" 'webanalyze +go .*outdated'
     OUT="$(rf --yes update webanalyze)"; assert_has "go: update --yes succeeds" 'Updated: 1'
   else skip "go: set RF_TEST_GO=1 to include the (slow) Go build test"; fi
+
+  if [ -n "${RF_TEST_TOOLCHAINS:-}" ]; then
+    OUT="$(rf --yes toolchain nim)"
+    assert_has "nim: pinned build + both package sets install" 'nimble install winim'
+    assert_has "nim: builds a Linux binary" 'Nim builds Linux binaries'
+    assert_has "nim: cross-compiles a Windows .exe with winim" 'Nim cross-compiles Windows .exe'
+    OUT="$(rf --yes toolchain rust)"; assert_has "rust: rustup installs and builds a Linux binary" 'Rust builds Linux binaries'
+    if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+      OUT="$(rf --yes toolchain rust windows)"; assert_has "rust: cross-compiles a Windows .exe" 'Rust cross-compiles Windows .exe'
+    else skip "rust windows: mingw-w64 not installed"; fi
+    OUT="$(rf --yes toolchain all)"; assert_lacks "toolchain all on a set-up machine fails nothing" 'failed|✖'
+  else skip "toolchains: set RF_TEST_TOOLCHAINS=1 for real Nim + Rust installs and test builds (~400 MB)"; fi
 
   OUT="$(rf pins check)"; [ $? -eq 0 ] && ok "pins check: every pinned URL/commit/version still resolves" || nok "pins check" "$(grep -E "GONE|unpinned|CHANGED|Some pins" <<<"$OUT")"
   OUT="$(bash ci/pins-verify.sh 2>&1)"; [ $? -eq 0 ] && ok "pins-verify: $OUT" || nok "pins-verify" "$OUT"

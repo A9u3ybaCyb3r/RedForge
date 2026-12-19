@@ -127,6 +127,16 @@ class Session:
 results = []
 
 
+def goto(s, label, steps=60):
+    """Move the cursor with the arrow keys until it sits on the row starting with `label`."""
+    s.send("home")
+    for _ in range(steps):
+        if (s.cursor_line() or "").startswith(label):
+            return True
+        s.send("down", settle=0.12)
+    return (s.cursor_line() or "").startswith(label)
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
     print(("ok     - " if cond else "NOT OK - ") + name)
@@ -150,11 +160,13 @@ def with_session(fn, *a, **kw):
 def t_main_menu_renders(s):
     ok = s.wait_for("SETUP")
     scr = s.screen()
-    check("main menu: renders in the arrow-key UI", ok and "TOOLS BY CATEGORY" in scr and "Quit" in scr, scr)
+    check("main menu: renders in the arrow-key UI", ok and "TOOLS BY CATEGORY" in scr and "KEEP CURRENT" in scr, scr)
     check("main menu: cursor starts on the first item", (s.cursor_line() or "").startswith("New VM setup") or (s.cursor_line() or "").startswith("New system setup"), s.cursor_line())
     check("main menu: no letter shortcuts are drawn beside items", not re.search(r"^ {2}[❯ ] [A-Z0-9=?] {1,2}[A-Za-z]", scr, re.M), scr)
     check("main menu: hint line has no letter-shortcut text", "shortcut" not in scr.lower(), scr)
     check("main menu: update + outdated entries exist", "Check for outdated tools" in scr and "Update outdated tools" in scr, scr)
+    check("main menu: system upgrade entry exists", re.search(r"Upgrade (Kali|Parrot|the system) \(system packages\)", scr) is not None, scr)
+    check("main menu: dev toolchains entry exists", "pipx · Go · Rust · Nim" in scr, scr)
 
 
 def t_arrows_move_cursor(s):
@@ -195,7 +207,8 @@ def t_open_submenu_and_back(s):
 
 def t_category_ticking(s):
     s.wait_for("SETUP")
-    s.send("down", "down", "down", "down", "enter")  # first category (OSINT)
+    goto(s, "OSINT")
+    s.send("enter")
     ok = s.wait_for("0 selected", 10)
     check("category: tool picker opens with nothing ticked", ok and "[ ]" in s.screen(), s.screen())
     s.send("space", "space")
@@ -223,6 +236,85 @@ def t_toolset_editor_checklist(s):
     check("toolset editor: current toolset is pre-ticked", n is not None and int(n.group(1)) > 10, scr)
     s.send("esc")
     check("toolset editor: Esc cancels without saving", not Path(s.home, ".config/redforge/toolset.conf").exists())
+
+
+def t_toolchain_menu(s):
+    s.wait_for("SETUP")
+    check("toolchains: reachable with the arrows", goto(s, "pipx · Go · Rust · Nim"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("PYTHON APPS (PIPX)", 10)
+    scr = s.screen()
+    check("toolchains: menu opens with pipx, Go, Rust and Nim sections", ok and all(h in scr for h in ("GO", "RUST", "NIM")), scr)
+    check("toolchains: Nim Windows package picker reachable", goto(s, "Packages for Windows"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("winim", 10)
+    scr = s.screen()
+    check("toolchains: Windows package picker lists winim with a description", ok and "Windows API" in scr and "selected" in scr, scr)
+    s.send("esc")
+    check("toolchains: picker Esc returns to the toolchain menu", s.wait_for("PYTHON APPS (PIPX)", 10), s.screen())
+    s.send("esc")
+    check("toolchains: Esc goes back to the main menu", s.wait_for("TOOLS BY CATEGORY", 10), s.screen())
+
+
+def t_shell_prompt_picker(s):
+    s.wait_for("SETUP")
+    check("shell: picker reachable with the arrows", goto(s, "Shell — prompt style"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("1/3  Prompt style", 15)
+    scr = s.screen()
+    check("shell: style picker shows a live preview of the current prompt", ok and "live preview" in scr and "┌──(" in scr and "💀" in scr, scr)
+    check("shell: busy preview shows the venv in the frame", "┌─.venv─(" in scr, scr)
+    s.send("down", settle=0.8)
+    scr = s.screen()
+    check("shell: ↓ to Exegol re-renders the preview with a timestamp", (s.cursor_line() or "").startswith("Exegol") and re.search(r"\[\w{3} \d\d, \d{4} - \d\d:\d\d:\d\d", scr), scr)
+    s.send("down", settle=0.8)
+    scr = s.screen()
+    check("shell: Pentest HUD preview shows VPN IP, target and failed exit code", "vpn 10.10.14.7" in scr and "target 10.129.2.5" in scr and "✘ 1" in scr, scr)
+    s.send("enter")
+    ok = s.wait_for("2/3  Color theme", 15)
+    check("shell: Enter goes to the color theme screen", ok, s.screen())
+    mark = len(s.buf)
+    s.send("down", settle=0.8)
+    check("shell: ↓ to matrix repaints the preview green on black (256-color 46 / bg 22)",
+          (s.cursor_line() or "").startswith("matrix") and b"38;5;46" in s.buf[mark:], s.cursor_line())
+    s.send("esc")
+    check("shell: Esc on themes goes back to the style screen", s.wait_for("1/3  Prompt style", 10), s.screen())
+    s.send("enter")
+    s.wait_for("2/3  Color theme", 10)
+    s.send("down", "enter")
+    ok = s.wait_for("3/3  Extras", 15)
+    scr = s.screen()
+    check("shell: extras checklist lists helpers, zoxide, eza, atuin", ok and all(x in scr for x in ("Pentest helpers", "zoxide", "eza", "atuin")), scr)
+    s.send("down")
+    check("shell: ↓ moves to zoxide in the extras checklist", "zoxide" in (s.cursor_line() or ""), s.cursor_line())
+    s.send("space")
+    s.send("enter")
+    ok = s.wait_for("Your shell", 15)
+    scr = s.screen() if "Your shell" in s.screen() else ANSI.sub("", s.raw())
+    check("shell: summary shows the chosen style, theme and extras", ok and "Pentest HUD · theme matrix" in scr and "helpers zoxide" in scr, scr[-1500:])
+    check("shell: dry-run only describes the change", "[dry-run]" in scr and "would write prompt style 'hud'" in scr, scr[-1500:])
+    check("shell: dry-run left ~/.zshrc and shell.conf untouched",
+          not os.path.exists(s.home + "/.zshrc") and not os.path.exists(s.home + "/.config/redforge/shell.conf"), os.listdir(s.home))
+
+
+def t_shell_starship_screen(s):
+    if not shutil.which("starship"):
+        print("skip   - shell: Starship screen (starship not installed)")
+        return
+    s.wait_for("SETUP")
+    goto(s, "Shell — prompt style")
+    s.send("enter")
+    s.wait_for("1/3  Prompt style", 15)
+    s.send("end", settle=1.0)   # Starship is the last style (goto can't be used: previews contain ❯)
+    s.send("enter")
+    ok = s.wait_for("2/3  Starship look", 30)
+    scr = s.screen()
+    check("shell: Starship screen lists RedForge themes and Starship presets",
+          ok and "RedForge color themes" in scr and "Starship's own presets" in scr, scr)
+    check("shell: Starship preview is drawn by starship (user💀host segment)", "💀" in scr and "/tmp/engagements/acme" in scr, scr)
+    mark = len(s.buf)
+    s.send("down", settle=1.0)
+    check("shell: ↓ on the Starship screen re-renders it (matrix green)", b"38;5;46" in s.buf[mark:], s.cursor_line())
 
 
 def t_quit_restores_terminal(s):
@@ -254,6 +346,7 @@ def t_system_menu(s):
     s.send("enter")
     ok = s.wait_for("FIXES", 10)
     check("system menu: opens (apt + fixes sections)", ok and "apt update" in s.screen(), s.screen())
+    check("system menu: has the full-upgrade and preview entries", "full-upgrade, with plan" in s.screen() and "upgrade" in s.screen().lower(), s.screen())
     s.send("esc")
     check("system menu: Esc goes back", s.wait_for("TOOLS BY CATEGORY", 10))
 
@@ -287,7 +380,8 @@ def t_plain_flag_on_tty(s):
 if __name__ == "__main__":
     only = sys.argv[2] if len(sys.argv) > 2 else None
     for fn in (t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back,
-               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_quit_restores_terminal,
+               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
+               t_quit_restores_terminal,
                t_ctrl_c_restores_terminal):
         with_session(fn, ["--dry-run"])
     with_session(t_small_terminal_scrolls, ["--dry-run"], rows=16, cols=80)

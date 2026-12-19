@@ -24,7 +24,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 6. [Install-state checking system](#6-install-state-checking-system)
 7. [Tool definitions — the four install patterns](#7-tool-definitions--the-four-install-patterns)
 8. [Tool install functions, by category](#8-tool-install-functions-by-category)
-9. [Shell setup — Exegol-style zsh](#9-shell-setup--exegol-style-zsh)
+9. [Shell setup — zsh, prompt styles, color themes, extras](#9-shell-setup--zsh-prompt-styles-color-themes-extras)
 10. [Menu / dispatch](#10-menu--dispatch)
 11. [What v3 added (RedForge)](#11-what-v3-added-redforge)
 12. [The current catalog](#12-the-current-catalog-122-tools-14-categories)
@@ -33,6 +33,8 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 15. [Pinned and verified downloads](#15-pinned-and-verified-downloads)
 16. [CI](#16-ci)
 17. [Bare metal and CPU architecture](#17-bare-metal-and-cpu-architecture)
+18. [What v3.2 added — output, paths, shell PATH block, toolchains, system upgrade](#18-what-v32-added)
+19. [What v3.3 added — prompt styles, themes, extras, end-to-end container tests](#19-what-v33-added)
 
 ---
 
@@ -614,7 +616,8 @@ TOOL_CHECK[netexec]="pipx:netexec"
 install_netexec() {
   is_installed_pipx netexec && { skip "NetExec"; return 0; }
   check_tool pipx pipx
-  dry_or_run "Installing NetExec via pipx" pipx install netexec
+  # NetExec is not on PyPI ('pipx install netexec' finds nothing) — install the pinned GitHub commit
+  dry_or_run "Installing NetExec via pipx" pipx install "$(rf_git_spec https://github.com/Pennyw0rth/NetExec)"
 }
 
 TOOL_NAME[sccmsecrets]="SCCMSecrets.py"
@@ -1186,12 +1189,11 @@ TOOL_NAME[pacu]="Pacu"
 TOOL_DESC[pacu]="AWS exploitation framework (Rhino Security Labs) — enumeration, privesc, persistence, and exfil modules against an AWS account."
 TOOL_CHECK[pacu]="file:$TOOLS_DIR/pacu"
 install_pacu() {
-  is_installed_file "$TOOLS_DIR/pacu" && { skip "Pacu"; return 0; }
-  check_tool git git
-  ensure_dir "$TOOLS_DIR"
-  dry_or_run "Cloning Pacu" git clone --quiet https://github.com/RhinoSecurityLabs/pacu.git "$TOOLS_DIR/pacu"
-  dry_or_run "Running Pacu's install.sh (sets up its own venv)" bash -c "cd '$TOOLS_DIR/pacu' && sh install.sh"
-  info "Requires the AWS CLI tool's credentials (or its own 'set_keys') — launch with: cd $TOOLS_DIR/pacu && sh pacu.sh"
+  is_installed_pipx pacu && { skip "Pacu"; return 0; }
+  check_tool pipx pipx
+  # upstream dropped install.sh; Pacu is published on PyPI
+  dry_or_run "Installing Pacu via pipx" pipx install pacu
+  info "Requires the AWS CLI tool's credentials (or its own 'set_keys') — launch with: pacu"
 }
 ```
 
@@ -1398,6 +1400,8 @@ TOOL_CHECK[ghunt]="pipx:ghunt"
 install_ghunt() {
   is_installed_pipx ghunt && { skip "GHunt"; return 0; }
   check_tool pipx pipx
+  # GHunt pins pillow 10.x, which has no wheel for new Pythons and compiles from source
+  tc_apt_need build-essential python3-dev libjpeg-dev zlib1g-dev
   dry_or_run "Installing GHunt via pipx" pipx install ghunt
   info "Run 'ghunt login' once to authenticate before using its lookup commands."
 }
@@ -1541,263 +1545,82 @@ separately before it's useful.
 
 ---
 
-## 9. Shell setup — Exegol-style zsh
+## 9. Shell setup — zsh, prompt styles, color themes, extras
 
-This is the `./redforge shell` command — the part this documentation set
-was originally written to explain in depth.
+`./redforge shell` (menu: *Shell — prompt style, colors, extras*) always
+installs and wires **zsh, zsh-autosuggestions, zsh-syntax-highlighting, fzf**
+and a **history block** (50k entries, shared, deduped, history-first
+suggestions). On top of that the user picks a prompt style, a color theme and
+extras. v3.3 replaced the single hard-coded Exegol prompt with this picker;
+the old look is the `classic` style in the `kali-red` theme, which is the default.
 
-```bash
-preflight_shell() {
-  step "Checking shell dependencies..."
-  check_tool zsh zsh
-  check_tool fzf fzf
-  check_pkg zsh-autosuggestions
-  check_pkg zsh-syntax-highlighting
-}
+### Settings
 
-is_shell_configured() {
-  local file="$1"
-  [ -f "$file" ] && grep -qF "# redforge-exegol-prompt-start" "$file"
-}
+| Setting | Values | Where |
+|---|---|---|
+| `PROMPT_STYLES` | `classic exegol hud minimal powerline starship` | labels/descriptions in `PROMPT_STYLE_LABEL` / `PROMPT_STYLE_DESC` |
+| `PROMPT_THEMES` | `kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night` | `PROMPT_THEME_COLORS[theme]` = 10 colors: frame user host path accent skull error, then for Powerline/Starship segment-1 bg, segment-1 text, segment-2 bg (zsh names or 256-color numbers) |
+| `STARSHIP_PRESETS` | `redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font` | `redforge` = `starship_theme_toml <theme>` (generated from the RedForge theme); the rest come from `starship preset <name>` on stdout. (`-o <file>` refuses an existing file, which broke previews and re-applying in 3.3.0.) |
+| `SHELL_EXTRAS` | `helpers zoxide eza atuin` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS` |
 
-shell_preview() {
-  echo -e "${CYAN}This will set up:${NC}"
-  echo -e "  ${GREEN}•${NC} zsh-autosuggestions — ghost-text suggests a full past command as you type"
-  echo -e "  ${GREEN}•${NC} zsh-syntax-highlighting — commands turn green/red as valid/invalid while you type"
-  echo -e "  ${GREEN}•${NC} fzf — Ctrl+R fuzzy history search, Ctrl+T fuzzy file search"
-  echo -e "  ${GREEN}•${NC} Tuned history — 50k entries, shared across terminals, deduped, saved immediately"
-  echo -e "  ${GREEN}•${NC} An Exegol-inspired two-line prompt with a live Python venv indicator"
-  echo ""
-  echo -e "${DIM}Example — after you've run a full netexec command once, typing 'netexec' again:${NC}"
-  echo ""
-  echo -e "  ${RED}┌──(${GREEN}you${RED}💀${GREEN}$(hostname)${RED})-[${NC}~/engagements/acme${RED}]${NC}"
-  echo -e "  ${RED}└─\$${NC} netexec ${DIM}smb 192.168.19.10 -u 'user1' -p 'password1' --shares${NC}"
-  echo -e "        ${DIM}^-- ghosted in gray; press -> or End to accept it${NC}"
-  echo ""
-  echo -e "${DIM}With a Python venv active, the top separator shows it live:${NC}"
-  echo -e "  ${RED}┌─${YELLOW}.venv${RED}─(${GREEN}you${RED}💀${GREEN}$(hostname)${RED})-[${NC}~/engagements/acme${RED}]${NC}"
-  echo ""
-  echo -e "${DIM}Note: it only ghosts commands you've already run at least once — nothing to${NC}"
-  echo -e "${DIM}suggest on a brand-new command until history has it.${NC}"
-  echo ""
-}
+The choice is stored in `~/.config/redforge/shell.conf` (`STYLE=`, `THEME=`,
+`STARSHIP=`, `EXTRAS=`). `shell_conf_load` parses it as plain `KEY="value"`
+lines — never `source`d — and ignores any value that isn't in the lists above.
 
-replace_block() {
-  local file="$1" name="$2"
-  local start="# redforge-${name}-start"
-  local end="# redforge-${name}-end"
+### How a prompt is built and previewed
 
-  if grep -qF "$start" "$file"; then
-    step "Refreshing existing '${name}' block in $(basename "$file")..."
-    sed -i "\|${start}|,\|${end}|d" "$file"
-  fi
+- `prompt_code <style> <theme>` prints the zsh code for one style: a shared
+  prelude (`promptinit; prompt off` — see the Parrot bug below —
+  `PROMPT_SUBST`, `VIRTUAL_ENV_DISABLE_PROMPT=1`, the seven `RF_*` color
+  variables, `rf_venv`, `rf_tunip`) and then the style's own `PROMPT` /
+  `RPROMPT`. Colors are variables, so one style serves every theme.
+- `rf_tunip` reads the first IPv4 of a `tun*`/`wg*` interface with `ip -4 -o
+  addr`; the HUD shows it only when a VPN is up, and `$TARGET` only when set
+  (`settarget 10.10.10.5`).
+- `prompt_render <style> <theme> idle|busy` runs that code in `zsh -f` and
+  expands it with `print -P`, so previews are drawn by zsh itself with the real
+  username, hostname and colors. `busy` fakes a venv, a VPN IP, a target, the
+  `/usr/share` directory and exit code 1. Results are cached in `_RF_PREVIEW`;
+  `prompt_warm` fills the cache before a picker opens, because the picker
+  header runs in a subshell. Starship previews run `starship prompt` against a
+  temporary config made from the preset.
+- The pickers (`shell_pick_style`, `shell_pick_theme` / `shell_pick_starship`,
+  `shell_pick_extras`) are ordinary `ui_run` lists with
+  `UI_HDRFN=ui_header_prompt_preview`, which re-renders the preview for the
+  highlighted row on every key press. `shell_picker` walks them; Esc steps back.
+- `./redforge shell styles` (`cmd_shell_styles`) prints every style in the
+  current theme and every theme in the classic style, without changing anything.
 
-  cat >> "$file"
-}
-```
+### What gets written
 
-**What it does:**
+`shell_apply_prompt`:
 
-- `preflight_shell` installs the four dependencies the setup needs before
-  it touches `~/.zshrc`: `zsh` and `fzf` (checked as commands on `$PATH`),
-  and the two zsh plugins (checked as apt packages, since they install
-  `.zsh` files under `/usr/share/`, not a binary).
-- `is_shell_configured` decides "has this already run before?" by checking
-  for one single marker (the end of the prompt block) rather than
-  re-checking every individual piece — that marker is only ever written
-  once the *entire* setup finishes successfully, so its presence is a
-  reliable signal.
-- `replace_block file name` is the idempotency mechanism: it's called with
-  a heredoc piped into it (`replace_block "$zshrc" "history-tuning" << 'EOF' ... EOF`),
-  and before appending that heredoc's content, it deletes any *existing*
-  `# redforge-<name>-start` … `-end` range with `sed -i`. That's what
-  makes running `./redforge shell` a second time safe — it replaces its
-  own blocks in place instead of duplicating them.
+1. `shell_strip_legacy` deletes every managed block, current or old:
+   markers `pimpmypentest-*`, `pentestkit-*` and `redforge-*` for
+   `exegol-prompt`, `prompt`, `history-tuning` and `extras`. This is what
+   stops a machine set up by an older version of the script from ending up
+   with two prompts.
+2. Appends `# redforge-history-tuning-start…end`,
+   `# redforge-prompt-start…end` and, if any extras are ticked,
+   `# redforge-extras-start…end`.
+3. For Starship, backs up `~/.config/starship.toml` and writes the preset.
+4. Saves `shell.conf`, then runs `zsh -n ~/.zshrc`; if the file doesn't parse,
+   the newest `~/.zshrc.bak.*` is put back.
 
-```bash
-cmd_shell() {
-  banner
+Before that, `cmd_shell` backs up `~/.zshrc`, runs `preflight_shell` (zsh, fzf,
+the two plugins) and `shell_need_packages` (apt packages for the ticked
+extras, plus `starship`). `tc_apt_need` treats a package as present if its
+command already exists (`nc` from netcat-traditional, `batcat`, …), so sudo is
+only asked for when something is really missing. If Starship isn't in the
+distro's repos, the style falls back to `classic` with a warning.
 
-  if [ "$DRY_RUN" = true ]; then
-    echo -e "${DIM}[dry-run]${NC} would install/configure zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting, tune ~/.zsh_history, write an Exegol-style prompt into ~/.zshrc, and optionally set zsh as the default shell."
-    return 0
-  fi
-
-  local zshrc="$HOME/.zshrc"
-
-  if is_shell_configured "$zshrc"; then
-    skip "Exegol-style shell setup"
-    read -rp "$(echo -e "${CYAN}?${NC} Already configured — refresh it anyway (e.g. after a script update)? [y/N]: ")" refresh
-    [[ "$refresh" =~ ^[Yy]$ ]] || return 0
-  else
-    echo ""
-    shell_preview
-    read -rp "$(echo -e "${CYAN}?${NC} Install this shell setup? [Y/n]: ")" confirm
-    if [[ "$confirm" =~ ^[Nn]$ ]]; then
-      warn "Skipped — no changes made."
-      return 0
-    fi
-  fi
-
-  preflight_shell
-
-  local current_shell
-  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
-
-  if [ ! -f "$zshrc" ]; then
-    warn "No ~/.zshrc found yet — creating one."
-    touch "$zshrc"
-  fi
-
-  run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
-
-
-  local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
-  local highlight_path="/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
-
-  if [ -f "$autosuggest_path" ] && ! grep -q "zsh-autosuggestions.zsh" "$zshrc"; then
-    echo "source ${autosuggest_path}" >> "$zshrc"
-    info "Wired in zsh-autosuggestions (ghost-text suggestions as you type)"
-  fi
-
-  if [ -f "$highlight_path" ] && ! grep -q "zsh-syntax-highlighting.zsh" "$zshrc"; then
-    echo "source ${highlight_path}" >> "$zshrc"
-    info "Wired in zsh-syntax-highlighting (commands color as valid/invalid while typing)"
-  fi
-
-  replace_block "$zshrc" "history-tuning" << 'HISTORY_EOF'
-
-# redforge-history-tuning-start
-HISTFILE="$HOME/.zsh_history"
-HISTSIZE=50000
-SAVEHIST=50000
-setopt EXTENDED_HISTORY       # store timestamps
-setopt INC_APPEND_HISTORY     # write to history file immediately, not just on shell exit
-setopt SHARE_HISTORY          # share history across all open terminal sessions
-setopt HIST_IGNORE_ALL_DUPS   # a re-run command moves to the end instead of duplicating
-setopt HIST_FIND_NO_DUPS      # skip duplicates when searching (Ctrl+R)
-setopt HIST_REDUCE_BLANKS     # trim extra whitespace before saving
-setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (quick throwaway commands)
-
-ZSH_AUTOSUGGEST_STRATEGY=(history completion)
-ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
-# redforge-history-tuning-end
-HISTORY_EOF
-  info "Tuned zsh history (50k entries, shared across sessions, deduped)"
-  info "Set autosuggestion strategy to history-first, completion-fallback"
-
-  if command -v fzf &>/dev/null; then
-    if fzf --zsh > /dev/null 2>&1; then
-      if ! grep -q "fzf --zsh" "$zshrc"; then
-        echo '[ -n "$(command -v fzf)" ] && eval "$(fzf --zsh)"' >> "$zshrc"
-        info "Wired in fzf (Ctrl+R fuzzy history, Ctrl+T fuzzy file search)"
-      fi
-    else
-      local fzf_bindings="/usr/share/doc/fzf/examples/key-bindings.zsh"
-      local fzf_completion="/usr/share/doc/fzf/examples/completion.zsh"
-      if [ -f "$fzf_bindings" ] && ! grep -q "fzf/examples/key-bindings.zsh" "$zshrc"; then
-        echo "source ${fzf_bindings}" >> "$zshrc"
-      fi
-      if [ -f "$fzf_completion" ] && ! grep -q "fzf/examples/completion.zsh" "$zshrc"; then
-        echo "source ${fzf_completion}" >> "$zshrc"
-      fi
-      info "Wired in fzf (older package layout, using shipped example scripts)"
-    fi
-  fi
-
-  replace_block "$zshrc" "exegol-prompt" << 'PROMPT_EOF'
-
-# redforge-exegol-prompt-start
-# Debian/Parrot's default ~/.zshrc calls `promptinit; prompt adam1`,
-# which installs a precmd hook that rewrites PROMPT before every
-# render — silently overwriting the static PROMPT set below. `prompt
-# off` unregisters that hook (a no-op if no zsh prompt theme is
-# active, e.g. on Kali, so this is safe either way).
-autoload -Uz promptinit && promptinit
-prompt off 2>/dev/null
-autoload -Uz colors && colors
-setopt PROMPT_SUBST
-
-rf_venv_segment() {
-  if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-    echo "─%F{yellow}%B$(basename "$VIRTUAL_ENV")%b%F{red}─"
-  else
-    echo "──"
-  fi
-}
-
-PROMPT='%F{red}┌$(rf_venv_segment)(%F{green}%B%n%b%F{red}💀%F{green}%B%m%b%F{red})-[%F{white}%~%F{red}]
-%F{red}└─%F{red}%B$%b%f '
-# redforge-exegol-prompt-end
-PROMPT_EOF
-  info "Set an Exegol-inspired two-line prompt (skull separator, path on line 1, prompt on line 2)"
-  info "Wired in a live venv indicator in the top-line separator — shows as ┌─.venv─(...) when active, ┌──(...) when not"
-
-  echo ""
-  if [ "$current_shell" != "$(command -v zsh)" ]; then
-    read -rp "$(echo -e "${CYAN}?${NC} Current login shell is '${current_shell}'. Set zsh as default? [Y/n]: ")" setshell
-    if [[ ! "$setshell" =~ ^[Nn]$ ]]; then
-      step "Setting zsh as default shell — sudo may prompt for your password:"
-      if sudo chsh -s "$(command -v zsh)" "$(whoami)"; then
-        info "Default shell set to zsh."
-      else
-        warn "Could not set zsh as default shell. Run this yourself later: sudo chsh -s $(command -v zsh) $(whoami)"
-      fi
-    fi
-  else
-    info "zsh is already your default shell."
-  fi
-
-  echo ""
-  info "Shell setup complete. Run 'zsh' now or log out/in to see it in action."
-  info "Type a command you've run before to see it ghosted in gray; -> or End to accept."
-  info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
-  info "Re-run './redforge shell' any time — managed blocks always refresh cleanly."
-  info "If anything breaks, './redforge shell restore' rolls ~/.zshrc back to a pre-change backup."
-}
-```
-
-**What it does, step by step:**
-
-1. In dry-run mode it just prints a one-line summary and returns — no
-   `~/.zshrc` inspection at all.
-2. `is_shell_configured` decides whether this is a first-time install
-   (shows `shell_preview` and asks Y/n to proceed) or a refresh (asks
-   whether to re-run anyway).
-3. `preflight_shell` installs zsh/fzf/the two plugins if missing.
-4. `getent passwd "$(whoami)" | cut -d: -f7` reads the current login
-   shell straight from `/etc/passwd` (field 7) — this is how it later
-   decides whether to offer `chsh`.
-5. **Every run backs up `~/.zshrc` first**, to
-   `${zshrc}.bak.$(date +%s%N)` (nanosecond-precision timestamp, so two
-   runs seconds apart never collide) — this is what `shell restore`
-   (below) reads back from.
-6. The plugin `source` lines are added directly with `echo >>` (guarded by
-   `grep -q` so they're never duplicated) rather than through
-   `replace_block`, since they're single lines, not a whole block.
-8. `replace_block` writes the **history-tuning** block: 50k-entry shared
-   history, several `setopt HIST_*` behaviors (dedup, no-space-prefixed
-   commands, immediate write), and sets
-   `ZSH_AUTOSUGGEST_STRATEGY=(history completion)` — try an exact history
-   match first, fall back to normal completion-based suggestion.
-9. fzf gets wired in two different ways depending on the installed
-   package's layout: modern fzf ships its own `--zsh` flag that prints the
-   right init code (`fzf --zsh > /dev/null 2>&1` as a *feature probe*, not
-   just a functionality check); older packaging instead ships example
-   `.zsh` files under `/usr/share/doc/fzf/examples/` that get `source`d
-   directly.
-10. `replace_block` writes the **exegol-prompt** block — this is the part
-    covered in depth by the fix below.
-11. If the current login shell isn't zsh, it offers `sudo chsh -s`. Note
-    the comment in the source about *why* this runs in the foreground
-    instead of through `run_step`: `run_step` backgrounds the command and
-    redraws a spinner over the same line every 100ms, which stomps on
-    `sudo`'s password prompt and makes a correct password look like
-    repeated "Sorry, try again."
+Non-interactive use: `./redforge shell --style hud --theme nord --extras
+helpers,zoxide` (or `--preset <starship-preset>`, `--extras none`) skips the
+picker and the confirmation. Unknown values are rejected with the valid list.
 
 ### The Parrot prompt-theme bug and its fix
 
-**Symptom observed on this machine:** the managed `exegol-prompt` block
+**Symptom observed on this machine:** the managed prompt block
 was present in `~/.zshrc`, sourced with zero errors, and yet a brand-new
 terminal still rendered the plain default prompt
 (`user@host ~/path %`) instead of the intended two-line
@@ -1843,7 +1666,7 @@ Kali's default `~/.zshrc` never calls `prompt adam1` in the first place, so
 there's no such hook there to conflict with — which is exactly why the
 same block "worked on Kali but not on Parrot."
 
-**The fix**, added to the top of the `exegol-prompt` block:
+**The fix**, at the top of every prompt block (the shared prelude in `prompt_code`):
 
 ```zsh
 autoload -Uz promptinit && promptinit   # guarantee the `prompt` command exists
@@ -1949,7 +1772,23 @@ GET STARTED
   version                     Print the version
   list                        List all categories and tools with install status
   search <term>               Find a tool by name or description
+  outdated [--all] [target]   Check installed tools against apt / PyPI / git pins / Go (read-only); target = category or tool
+  update [target…]            Update outdated tools (apt, pipx, git clones, Go) after showing the plan; --no-refresh skips apt update; --latest ignores pins
+  state [list|sync|path|reset]  Show the install state file (~/.config/redforge/installed.tsv)
   impacket [repair]           Show installed Impacket versions (stable + latest) and newest on PyPI; repair reinstalls the distro build
+
+KEEP CURRENT
+  upgrade [--check]           Upgrade Kali/Parrot: preflight → apt update → plan (removals, kernel, Python) → ask →
+                              full-upgrade → autoremove/autoclean → headers → pipx repair → reboot check
+                              --check previews only · --no-refresh skips apt update · --yes for unattended runs
+
+DEV TOOLCHAINS
+  toolchain [status]          pipx, Go, Rust and Nim: versions, health, shell PATH
+  toolchain all               Set up all of them (Rust with the Windows target, Nim with both package sets)
+  toolchain pipx [setup|upgrade|repair|install <app>]
+  toolchain rust [setup|windows|update|verify]
+  toolchain nim  [setup|windows|linux|add <pkg>|update|verify]
+  toolchain shell             Put pipx, Go, Rust and Nim on PATH in ~/.zshrc and ~/.bashrc (one managed block)
 
 INSTALL
   install <category>          Install every tool in a category
@@ -1959,7 +1798,14 @@ INSTALL
   uninstall <tool>            Remove an installed tool (apt/pipx/git clone/binaries) — asks first; --yes skips the prompt
 
 SHELL
-  shell                       Configure Exegol-style zsh (autosuggestions, fzf, history, prompt)
+  shell                       Pick a prompt style + color theme with a live preview, plus extras
+                              (zsh, autosuggestions, syntax highlighting, fzf and history always)
+  shell styles                Show every prompt style and color theme, rendered
+  shell --style S --theme T --extras a,b
+                              Same without the picker. Styles: classic exegol hud minimal powerline starship
+                              Themes: kali-red dracula catppuccin tokyo-night nord gruvbox matrix mono
+                              Starship: --preset tokyo-night|gruvbox-rainbow|pastel-powerline|...
+                              Extras: helpers zoxide eza atuin (or none)
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
 SYSTEM & VM SETUP
@@ -1967,12 +1813,12 @@ SYSTEM & VM SETUP
   fix-missing                 Full-parity fixes (headers, tools, rockyou, go/pipx, grub, sources, smb, binfmt)
   my-toolset                  Install your personal toolset (also offered inside newvm)
   my-toolset list             Show your toolset's tools + install status, without installing anything
-  my-toolset edit|add|remove|extras|reset   Edit the saved toolset (~/.config/redforge/toolset.conf)
-  update [target…]            Update outdated tools (apt, pipx, git clones, Go) after showing the plan; --no-refresh skips apt update
-  outdated [--all] [target…]  Check installed tools against apt / PyPI / git pins / Go (read-only)
-  state [list|sync|path|reset]  Show the install state file
+  my-toolset edit             Pick your toolset with arrow keys + space (saved to ~/.config/redforge/toolset.conf)
+  my-toolset add|remove <t>   Add or remove tools without the picker
+  my-toolset extras           Install your toolset first, then pick extra tools for this engagement
+  my-toolset reset            Go back to the built-in default toolset
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
-  fix <item>                  signkey | timezone | keyboard | upgrade | vm | hardware | brokenxfce | peas | vscode | grub
+  fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
   identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
@@ -1987,12 +1833,13 @@ OPTIONS
   --latest                    Ignore pins; fetch upstream latest (checked against GitHub's release digest when it has one)
   --strict                    Refuse any download that has no pin/checksum to verify it
   --allow-unverified          Allow running an unpinned vendor install script (still shows you its sha256)
+  --plain                     Numbered menus instead of arrow-key menus (automatic without a TTY)
   --no-color                  No colors (also honours NO_COLOR; automatic when piped)
   -V, --version               Print the version
   -h, --help                  This help
 
 MENU SHORTCUTS
-  1-N pick a category · /term search · D doctor · ? help · Q quit
+  Arrow keys + Enter · space ticks tools · /term search · Esc back/quit  (--plain = numbered menus with letters)
 
 EXAMPLES
   ./redforge search kerberos
@@ -2082,7 +1929,7 @@ main_menu() {
     done
     echo ""
     echo -e "  ${YELLOW}A)${NC} Install EVERYTHING (all categories)"
-    echo -e "  ${YELLOW}S)${NC} Configure shell (Exegol-style zsh)"
+    echo -e "  ${YELLOW}S)${NC} Shell — prompt style, colors, extras"
     echo -e "  ${YELLOW}R)${NC} Restore ~/.zshrc from a shell-setup backup"
     echo -e "  ${YELLOW}Q)${NC} Quit"
     echo ""
@@ -2649,14 +2496,13 @@ Honest limits: hashes are **trust-on-first-use** as of the day they were pinned 
 
 ## 16. CI
 
-`.github/workflows/ci.yml` runs on every push/PR and weekly (upstream links rot while nobody pushes):
+`ci/run-tests.sh [static|cli|ui|network]` is the single entry point (see README → *Tests & CI*).
+`.github/workflows/ci.yml` runs **static** on Ubuntu, then **cli + ui** inside `kalilinux/kali-rolling`
+(and `parrotsec/core`, non-blocking) on every push and pull request, and the **network** group
+(real git/pipx/Go updates, real Nim + Rust installs with Linux and Windows test builds, `pins check`
+and `ci/pins-verify.sh`) weekly and on demand.
 
-| Job | Checks |
-|---|---|
-| **lint** | `bash -n`; `shellcheck --severity=warning` (config in `.shellcheckrc`); `ci/pins-lint.sh`; dry-run smoke tests (`version`, `help`, `list`, `pins list`, `--dry-run newvm/install-all/fix-missing/my-toolset`) |
-| **urls** | `./redforge pins check` (every URL answers, commits/versions exist, apt key fingerprints unchanged) and `ci/pins-verify.sh` (re-downloads every pinned file and compares its sha256) |
-
-`ci/pins-lint.sh` is offline and also runs locally: it validates the format of `redforge.pins` and fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`. The `urls` job can fail because upstream moved or changed a file rather than because of your commit — that is the point; review it, then `./redforge pins update <filter>`.
+`ci/pins-lint.sh` is offline: it validates the format of `redforge.pins` and fails when the script downloads something with no pin, or reintroduces a bare `wget`, `git clone`, `go install …@latest` or `curl | bash`. A red weekly run usually means an upstream moved or changed a file, not that your commit broke something — review it, then `./redforge pins update <filter>`.
 
 ## 17. Bare metal and CPU architecture
 ### Bare-metal safety
@@ -2684,3 +2530,133 @@ hardware: the driver is built against the running kernel and replaces the GL sta
 the module must be signed (MOK enrollment). Parrot is not documented as Secure-Boot-signed, and its repo
 pins an older driver, so forum reports of black screens/login loops after installing it are common —
 take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* unless you need GPU cracking.
+
+## 18. What v3.2 added
+
+### Output
+- One vocabulary for every message: `info` ✔, `warn` ▲, `error` ✖, `step` ›,
+  `skip` ○, plus `section` (a full-width `━━ Title ━━` stage heading), `kv`
+  (an aligned status row) and `note` (an indented hint).
+- `spinner` takes the step's log file and shows the elapsed time and the newest
+  line the command printed; `run_step` passes it automatically. A failed step
+  prints its last 40 lines in a frame; the full output is in the run log.
+- `ui_draw` pads labels by characters, not bytes, so labels containing `·` or
+  `…` keep the right-hand column aligned.
+
+### Paths
+- `TOOLS_DIR` honours `REDFORGE_TOOLS_DIR`.
+- `go_bin_dir` / `GO_BIN`: where `go install` really writes (`go env GOBIN`, else
+  the first `GOPATH` entry + `/bin`). Every Go tool check, the uninstall
+  allow-list and the update code use it instead of `~/go/bin`.
+- At start-up the script appends `~/.local/bin`, `GO_BIN`, `~/.cargo/bin`,
+  `~/.nimble/bin` and Nim's `current/bin` to its own `PATH` (appended, so system
+  tools still win), so `cmd:` checks see tools installed earlier in the run.
+
+### Shell PATH block (`shell_paths_install`)
+- `shell_paths_block` renders the block; `_rc_without_block` (awk) strips an old
+  one and trailing blank lines, so re-rendering is byte-for-byte identical when
+  nothing changed (then the file isn't touched at all). A changed file gets a
+  `.bak.<ns>` copy first. Only `~/.zshrc` and `~/.bashrc` are touched, and
+  `~/.zshrc` only if it exists or zsh is installed.
+- Inside the block: `_rf_add` appends `~/.local/bin` and the Go dir; `_rf_first`
+  prepends Nim; `~/.cargo/env` is sourced (rustup's own file); pipx completion via
+  `register-python-argcomplete`, in zsh only once `compdef` exists. It ends with
+  `true` so `source ~/.zshrc && …` chains keep working.
+- The old `go_path_to_zshrc` / `sys_go_pipx_path` (which appended a raw `export
+  PATH` line each) now just call `shell_paths_install`. It prints once per run.
+
+### Toolchains (`cmd_toolchain`, `tc_*`)
+- `tc_apt_need` installs only missing apt packages and asks for sudo only then;
+  `mingw-w64` counts as present when `x86_64-w64-mingw32-gcc` is.
+- pipx: `pipx_broken` runs each venv's `bin/python -c ''` to find apps broken by
+  a Python upgrade; `tc_pipx_repair` reinstalls just those with
+  `pipx reinstall --python python3`. `pipx_count` counts venv directories,
+  because `pipx list` hides broken apps.
+- Rust: `rustup-init` comes through `rf_dl` (pinned `dl` entry; `_resolve_dl`
+  knows how to re-pin it from `release-stable.toml`) and must be saved under the
+  name `rustup-init` — rustup picks its mode from its own file name. It runs with
+  `--no-modify-path` because the PATH block handles the shell. `rust_env` puts
+  `~/.cargo/bin` first for cargo calls; otherwise cargo resolves apt's
+  `/usr/bin/rustc`, which has no Windows target.
+- Nim: `NIM_VERSION` + `nim_url` → pinned tarball, unpacked to
+  `~/.local/share/nim/nim-<ver>` with a `current` symlink (`ln -sfnT`; a real
+  folder in its place is moved aside first). `tc_nim_packages` validates names
+  and skips installed ones; `tc_nim_verify` and `tc_rust_verify` compile a Linux
+  binary and a Windows `.exe` in a temp dir and check the result with `file`.
+
+### System upgrade (`cmd_upgrade`, `upg_*`)
+- `upg_preflight` (disk, repo entry, held packages, interrupted dpkg, lock),
+  `upg_refresh` (apt-get update; on Kali a signature error re-runs
+  `sys_kali_signingkey` and retries), `upg_plan` (parses
+  `apt-get -s full-upgrade` for `Inst`/`Remv` lines, the new `linux-image-*`, a
+  `python3` minor change, and sums `--print-uris` sizes), `upg_show_plan`,
+  `upg_apply` (full-upgrade → autoremove --purge → autoclean → headers for the
+  newest kernel → pipx repair), `upg_after` (reboot needed? old kernels).
+- Removals need a typed `yes`; non-terminal runs need `--yes`; `--check` stops
+  after the plan.
+
+### Menus
+- Main menu groups: Setup · Tools by category · Keep current · Dev toolchains ·
+  System & more. `toolchain_menu_ui` and `nim_pkg_picker` (multi-select, missing
+  packages pre-ticked; Esc goes straight back).
+- System menu: the new upgrade and its preview; the old "upgrade + headers +
+  guest additions" fix is still there as *Re-sync kernel headers + guest
+  additions* (`fix headers`).
+- Plain menu: `K` upgrade, `V` preview, `L` toolchain status.
+
+## 19. What v3.3 added
+
+- **Prompt picker** (`./redforge shell`): six styles (`classic` default,
+  `exegol`, `hud`, `minimal`, `powerline`, `starship`), eight color themes,
+  nine Starship presets and four extras (`helpers`, `zoxide`, `eza`+`bat`,
+  `atuin`). Every picker screen shows a live preview rendered by zsh. Details in
+  [section 9](#9-shell-setup--zsh-prompt-styles-color-themes-extras).
+- `./redforge shell styles` prints every style and theme; `--style`, `--theme`,
+  `--preset` and `--extras` skip the picker.
+- **Legacy blocks migrated:** `.zshrc` files set up by older versions of the
+  script (`# pimpmypentest-*`, `# pentestkit-*`, `# redforge-exegol-prompt-*`)
+  get their blocks replaced instead of a second prompt stacked on top.
+- **`.zshrc` safety check:** after writing, `zsh -n` must pass, or the backup is
+  restored and the failed version kept as `~/.zshrc.failed`. Because `zsh -n`
+  wrongly rejects a line that starts with `! cmd`, a failure only counts if the
+  file parsed before the change; generated code never starts a line with `!`.
+- **`ensure_sudo`** checks `sudo -n true` before `sudo -v`. With passwordless
+  sudo granted by an extra rule, `sudo -v` still asks for a password while the
+  user also matches the default `%sudo … ALL` line (sudoers `verifypw=all`).
+- **`tc_apt_need`** treats a package as present when its command exists
+  (`nc` from netcat-traditional, `batcat`, `starship`, …).
+- **Hostname:** `id_set_hostname` falls back to `/etc/hostname` + `hostname`
+  when `hostnamectl` is missing or fails, and `identity init` stops before
+  creating any account if the hostname can't be set.
+- **`ci/container-e2e.sh`** + CI job `e2e` (Kali and Parrot): full test suite,
+  the identity flow for real (the default user builds the shell → init →
+  rename → cleanup), then Starship and every extra installed for real.
+  Verified on Kali Rolling and Parrot Security 7.5 (echo): 38/38 each. After
+  the rename the new user had the same UID/GID, the same groups (`dialout`,
+  `sudo`, `plugdev`, `wireshark`), working sudo, the files, zsh as login shell
+  and the prompt `┌──(a9u3ybacyb3r💀SithStalker)-[~]`.
+- Parrot is no longer "experimental" in the CI smoke job.
+- **3.3.1 — themes and Starship:** the themes were replaced with
+  high-contrast palettes (`matrix` green on black, `red-team`, `blue-team`,
+  `purple-team`, `cyberpunk`, `blood`, `ghost`, plus `kali-red` default,
+  `dracula`, `tokyo-night`). Powerline draws user💀host / path / venv / ✘
+  status segments in the theme's colors. Starship can use any RedForge theme
+  (generated config) or its own presets; `jetpack` and `pure-preset` were
+  dropped as hard to read. The Starship preview bug (`starship preset -o` on an
+  existing temp file) is fixed. `shell styles` and the picker offer to install
+  `starship`, `fonts-powerline` and `fonts-nerd-symbols` when a preview needs
+  them; fonts are detected by glyph, not name. Preview "busy" directory is
+  `/tmp/engagements/acme`.
+- **3.3.2 — typing colors and matrix:** `prompt_hl_styles <theme>` defines
+  zsh-syntax-highlighting styles (command/alias/builtin/function/arg0,
+  precommand, separators, flags, existing paths, strings, unknown command in
+  red) and `ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE` per theme; `prompt_hl_code`
+  writes them into the prompt block (after Kali's own `ZSH_HIGHLIGHT_STYLES`
+  lines, so they win); `prompt_hl_sample` draws a typed command in the
+  preview. Themes with a red frame/host keep commands, flags and separators
+  out of red; a cli test enforces it. `matrix` is now dim frame 28, user 46,
+  host 157, path 194, venv yellow 226, typed commands white; applying it
+  installs `/usr/share/qtermwidget6/color-schemes/RedForge-Matrix.colorscheme`
+  (pure black) and switches QTerminal to it when QTerminal isn't running
+  (backup of `qterminal.ini`), otherwise prints where to select it.
+
