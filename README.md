@@ -12,6 +12,8 @@ own python3, which Kali and Parrot ship by default).
 automates as plain commands: [New VM setup](docs/manual/installation/01-new-vm-setup.md),
 [dev toolchains](docs/manual/installation/02-dev-toolchains.md),
 [every tool](docs/manual/installation/03-tools-by-category.md),
+a [tool reference](docs/manual/tools/tool-reference.md) (install check, install commands and fixes
+for each tool),
 [terminal background](docs/manual/terminal/terminal-background.md),
 [wallpaper + login background](docs/manual/wallpaper/wallpaper-and-login-background.md) and
 [username + hostname](docs/manual/identity/username-and-hostname.md).
@@ -290,6 +292,24 @@ that still name the old user.
 
 **Change username** (`identity username`) is the same three stages without
 the hostname question: the hostname stays as it is.
+
+**Leftover `/home/kali` paths.** The rename moves the home folder, but some
+settings spell out the old path and keep pointing at a folder that no longer
+exists — QTerminal's bookmarks file ("Cannot write bookmarks to
+/home/kali/…"), `PATH` lines in `~/.zshrc` / `~/.zprofile`, pipx launchers,
+links. Stage 3 lists them, backs them up
+(`~/.config/redforge/old-home-paths-<date>.tar.gz`) and rewrites them to your
+new home. Already renamed (by hand or with an older version)? Run it on its
+own — the old name is detected:
+
+```bash
+./redforge identity fix-paths          # or: identity fix-paths <old-user>
+```
+
+It looks only at your settings (dotfiles in `~`, `~/.config`, `~/.local`,
+`~/.ssh`) — never `~/Desktop`, documents, shell history or backups. QTerminal
+rewrites its file when it closes, so that one is fixed right after you close
+the last QTerminal window; XFCE settings go through `xfconf-query`.
 
 `identity hostname <name>` changes only the hostname. Snapshot the VM first.
 

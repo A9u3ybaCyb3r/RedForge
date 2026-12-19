@@ -53,6 +53,8 @@ echo '%sudo ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/zz-container-test && c
 getent group wireshark >/dev/null || groupadd -r wireshark
 useradd -m -u 1000 -s /bin/bash -G sudo,dialout,plugdev,wireshark "$DEF" && echo "$DEF:$DEF" | chpasswd
 as "$DEF" 'mkdir -p ~/engagements/acme && echo loot > ~/engagements/acme/notes.txt'
+# settings that spell out the old home (like QTerminal's bookmarks path) — stage 3 must fix these
+as "$DEF" 'mkdir -p ~/.config/qterminal.org && printf "[General]\nBookmarksFile=%s/.config/qterminal.org/qterminal_bookmarks.xml\n" "$HOME" > ~/.config/qterminal.org/qterminal.ini && echo "export PATH=\"\$PATH:$HOME/.local/bin\"" > ~/.zprofile'
 
 OUT="$(as "$DEF" "printf 'y\n' | bash $RF shell --style classic --extras helpers" | strip)"
 grep -q "Shell setup complete" <<<"$OUT" && ok "$DEF builds the Exegol-style shell (classic)" || nok "$DEF builds the shell" "$OUT"
@@ -74,8 +76,13 @@ grep -q "Log in as '$TMP_ADMIN' first" <<<"$OUT" && ok "rename refuses to run as
 OUT="$(as "$TMP_ADMIN" "printf 'y\n' | bash $RF identity rename" | strip)"
 grep -q "log in as '$NEW'" <<<"$OUT" && ok "stage 2 (rename) finishes" || nok "stage 2 (rename) finishes" "$OUT"
 
-OUT="$(as "$NEW" "printf 'y\nn\n' | bash $RF identity cleanup" | strip)"
+OUT="$(as "$NEW" "printf 'y\ny\nn\n' | bash $RF identity cleanup" | strip)"
 grep -q "No default kali/parrot account" <<<"$OUT" && ok "stage 3 (cleanup) finishes" || nok "stage 3 (cleanup) finishes" "$OUT"
+grep -q "These still point at /home/$DEF" <<<"$OUT" && ok "stage 3 lists settings still pointing at /home/$DEF" || nok "stage 3 lists old-home paths" "$OUT"
+grep -qx "BookmarksFile=/home/$NEW/.config/qterminal.org/qterminal_bookmarks.xml" "/home/$NEW/.config/qterminal.org/qterminal.ini" \
+  && grep -qx "export PATH=\"\$PATH:/home/$NEW/.local/bin\"" "/home/$NEW/.zprofile" \
+  && ok "stage 3 rewrote them to /home/$NEW (QTerminal bookmarks, ~/.zprofile PATH)" || nok "stage 3 old-home paths" "$(cat "/home/$NEW/.config/qterminal.org/qterminal.ini" "/home/$NEW/.zprofile" 2>&1)"
+ls "/home/$NEW/.config/redforge/"old-home-paths-*.tar.gz >/dev/null 2>&1 && ok "  backed up first" || nok "  old-home paths backup"
 
 echo "   after:  $(id "$NEW" 2>&1)"
 ! id "$DEF" >/dev/null 2>&1 && ok "user '$DEF' no longer exists" || nok "user '$DEF' gone"
@@ -98,6 +105,7 @@ grep -q "already on a custom user" <<<"$OUT" && ok "identity status: nothing lef
 # ── 2b. identity username: the same 3 stages, hostname left alone
 echo; echo "── identity username: labuser → helper2 → operator (hostname unchanged) ──"
 useradd -m -s /bin/bash -G sudo,video labuser && echo marker > /home/labuser/keep.txt && chown labuser: /home/labuser/keep.txt
+as labuser 'echo "export PATH=\"\$PATH:/home/labuser/bin\"" > ~/.profile_rf'
 LUID="$(id -u labuser)"; HBEFORE="$(hostname)"
 OUT="$(as labuser "printf 'operator\nhelper2\nHelperPass1!\nHelperPass1!\n' | bash $RF identity username" | strip)"
 id helper2 >/dev/null 2>&1 && id -nG helper2 | grep -qw sudo && ok "username stage 1: temp admin helper2 created in sudo" || nok "username stage 1" "$OUT"
@@ -110,8 +118,9 @@ OUT="$(as helper2 "printf 'y\n' | bash $RF identity rename" | strip)"
 id operator >/dev/null 2>&1 && ! id labuser >/dev/null 2>&1 && [ "$(id -u operator)" = "$LUID" ] && ok "username stage 2: labuser renamed to operator (same UID)" || nok "username stage 2" "$OUT"
 id -nG operator 2>/dev/null | grep -qw video && ok "  groups kept (sudo, video)" || nok "  groups kept" "$(id operator 2>&1)"
 [ "$(stat -c %U /home/operator/keep.txt 2>/dev/null)" = operator ] && ok "  home moved to /home/operator, files owned by operator" || nok "  home moved"
-OUT="$(as operator "printf 'y\nn\n' | bash $RF identity cleanup" | strip)"
+OUT="$(as operator "printf 'y\ny\nn\n' | bash $RF identity cleanup" | strip)"
 ! id helper2 >/dev/null 2>&1 && ok "username stage 3: cleanup removed helper2" || nok "username stage 3" "$OUT"
+grep -qx 'export PATH="$PATH:/home/operator/bin"' /home/operator/.profile_rf && ok "  /home/labuser paths rewritten to /home/operator" || nok "  username old-home paths" "$OUT"
 
 # ── 2c. wallpaper + login background: real XFCE settings (xfconfd over D-Bus) + a Kali-style greeter config
 echo; echo "── wallpaper: XFCE desktop + LightDM GTK greeter ──"

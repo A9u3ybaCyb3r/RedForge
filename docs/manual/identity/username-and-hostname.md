@@ -118,7 +118,38 @@ getent passwd NEWUSER           # home /home/NEWUSER, shell unchanged
 sudo userdel -r TEMPADMIN       # deletes the account and its home folder
 passwd                          # set your own password
 id; hostname
-sudo reboot                     # so everything picks up the new identity
+```
+
+**Fix settings that still point at `/home/kali`.** The home folder moved, but some settings files
+spell out the old path — for example QTerminal's bookmarks file (that's the *"Cannot write bookmarks
+to /home/kali/…"* warning), a `PATH` line in `~/.zshrc` or `~/.zprofile`, pipx launchers, links.
+Find them (only your settings — not your Desktop, documents or shell history):
+
+```bash
+{ find ~ -maxdepth 1 -type f -name '.*' ! -name '.*history' ! -name '*.bak*' -print0
+  find ~/.config ~/.local ~/.ssh -xdev \( -path ~/.local/share/Trash -o -path ~/.config/google-chrome \
+       -o -path ~/.config/chromium -o -path ~/.config/BraveSoftware -o -name .git \) -prune \
+       -o -type f -size -2M ! -name '*.bak*' -print0 2>/dev/null
+} | xargs -0 -r grep -lIE '/home/kali(/|$|[^A-Za-z0-9_.-])'
+find ~/.config ~/.local -xdev -type l \( -lname /home/kali -o -lname '/home/kali/*' \)    # links
+```
+
+Back them up, then rewrite them. **Close QTerminal first** if `qterminal.ini` is in the list (it
+writes the file back when it closes) — run this from another terminal:
+
+```bash
+files=( ~/.zshrc ~/.zprofile ~/.config/qterminal.org/qterminal.ini )   # ← the files the search printed
+tar -czf ~/old-home-paths-backup.tar.gz "${files[@]}"
+sed -i -E 's#/home/kali(/|$|[^A-Za-z0-9_.-])#/home/NEWUSER\1#g' "${files[@]}"
+grep -nE '/home/kali(/|$)' "${files[@]}" || echo "all fixed"
+```
+
+For each link the search printed: `ln -sfn "$(readlink LINK | sed 's#^/home/kali#/home/NEWUSER#')" LINK`.
+
+Then reboot, so everything picks up the new identity:
+
+```bash
+sudo reboot
 ```
 
 ---
@@ -132,7 +163,7 @@ Exactly the same three stages, **without step 1a** — the hostname stays as it 
 2. As `TEMPADMIN`: [stage 2](#stage-2--as-tempadmin-rename-kali-to-newuser) (check, rename), then
    log out and log in as `NEWUSER`.
 3. As `NEWUSER`: [stage 3](#stage-3--as-newuser-remove-the-temporary-admin-and-set-your-password)
-   (delete `TEMPADMIN`, set your password, reboot).
+   (delete `TEMPADMIN`, set your password, fix leftover `/home/kali` paths, reboot).
 
 ## Change hostname only
 

@@ -54,6 +54,20 @@ for f in sys.argv[1:]:
 PYEOF
 )"
     [ -z "$OUT" ] && ok "manual guides: every bash block parses" || nok "manual guides: bash syntax errors" "$OUT"
+    # the tool reference must cover every tool, with the check the script really uses
+    OUT="$(python3 -I - "$(dirname "$RF")" <<'PYEOF'
+import re, sys
+root = sys.argv[1]; sys.path.insert(0, root + "/ci")
+import gen_tool_reference as g
+script = open(root + "/redforge").read(); doc = open(root + "/docs/manual/tools/tool-reference.md").read()
+check = dict(re.findall(r'^TOOL_CHECK\[([a-z0-9_]+)\]="([^"]*)"', script, re.M))
+for k in sorted(set(re.findall(r'^TOOL_NAME\[([a-z0-9_]+)\]=', script, re.M))):
+    if f"`{k}` · category" not in doc: print(f"{k}: missing from tool-reference.md"); continue
+    c = g.check_cmd(check.get(k, ""), k)
+    if c and c not in doc: print(f"{k}: its install check changed — regenerate tool-reference.md")
+PYEOF
+)"
+    [ -z "$OUT" ] && ok "tool reference: every tool, with the script's current install check" || nok "tool reference is out of date (see ci/gen-manual-tools.py)" "$OUT"
     OUT="$(grep -rn -i 'pentestkit' "$(dirname "$RF")"/*.md "$(dirname "$RF")"/docs 2>/dev/null)"
     [ -z "$OUT" ] && ok "docs: no 'pentestkit' left" || nok "docs still mention pentestkit" "$OUT"
   fi
@@ -210,6 +224,13 @@ PY
   OUT="$(rf shell --style bogus)"; assert_has "shell rejects an unknown style" 'Unknown style'
   OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
   OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
+
+  section "identity: leftover /home/<old> paths"
+  OUT="$(rf --dry-run identity fix-paths 'Bad User')"; assert_has "fix-paths rejects an invalid username" "isn't a valid username"
+  OUT="$(rf --dry-run identity fix-paths "$(whoami)")"; assert_has "fix-paths refuses old = new" 'both'
+  OUT="$(rf --dry-run identity fix-paths nosuchuser9)"; assert_has "fix-paths with nothing to fix says so" 'Nothing in your settings points at /home/nosuchuser9'
+  while read -r l; do case "$l" in PASS*) ok "fix-paths: ${l#PASS }" ;; FAIL*) nok "fix-paths: ${l#FAIL }" ;; esac
+  done < <(bash ci/helpers/fix-old-paths.sh "$RF" 2>&1)
 
   section "terminal background (QTerminal)"
   OUT="$(rf --dry-run terminal --transparency 300)"; assert_has "terminal rejects a transparency over 100" 'takes 0-100'

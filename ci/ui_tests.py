@@ -249,7 +249,7 @@ def t_identity_menu(s):
     ok = s.wait_for("STAGES (manual)", 10)
     scr = s.screen()
     check("identity: arrow-key screen with status, guided step, hostname and stages",
-          ok and "Hostname" in scr and "Change username" in scr and "Change hostname only" in scr and "Stage 2: rename" in scr and "Next step" in scr, scr)
+          ok and "Hostname" in scr and "Change username" in scr and "Change hostname only" in scr and "Fix leftover /home/kali paths" in scr and "Stage 2: rename" in scr and "Next step" in scr, scr)
     check("identity: no letter/number shortcuts", not re.search(r"^\s+[0-9A-Z]\) ", scr, re.M), scr)
     s.send("esc")
     check("identity: Esc returns to the main menu", s.wait_for("TOOLS BY CATEGORY", 10), s.screen())

@@ -9,10 +9,13 @@ nothing is installed (a fresh Kali container), plus redforge.pins and the script
     useradd -m -s /bin/bash -G sudo kali && echo "kali ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/k
     su - kali -c "NO_TUI=1 bash /rf/redforge --no-color --dry-run --yes install-all </dev/null" > /out/install-all.txt 2>&1'
   python3 ci/gen-manual-tools.py /tmp/out/install-all.txt > docs/manual/installation/03-tools-by-category.md
+  python3 ci/gen-manual-tools.py /tmp/out/install-all.txt --reference > docs/manual/tools/tool-reference.md
 """
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = (ROOT / "redforge").read_text()
@@ -272,6 +275,44 @@ while i < len(lines):
         cur["cmds"].append(("Run", l.strip()))
     i += 1
 
+# ── install commands for one tool (shared by both documents) ──────
+def build_body(t):
+    body = []
+    special = SPECIAL.get(t["name"])
+    sp = special() if special else None
+    if sp is not None:
+        body = sp
+    else:
+        for desc, cmd in t["cmds"]:
+            if cmd.startswith("MKDIR "):
+                body.append(f'mkdir -p "{homep(cmd[6:])}"')
+            elif desc == "WOULD":
+                if "bloodhound-stop" in cmd:
+                    body.append(BH_CTL)
+                elif "wrapper script to /usr/local/bin/udpz" in cmd:
+                    body.append(UDPZ_WRAPPER)
+                elif "PATH block" in cmd:
+                    continue
+                else:
+                    body.append(f"# {cmd}")
+            elif desc == "Run":
+                body.append(cmd)
+            else:
+                body.extend(convert(cmd))
+    seen, final = set(), []          # de-duplicate repeated mkdir lines
+    for b in body:
+        if b.startswith("mkdir -p") and b in seen:
+            continue
+        seen.add(b)
+        final.append(b)
+    return final
+
+
+if "--reference" in sys.argv:
+    import gen_tool_reference  # noqa: E402  (ci/gen_tool_reference.py)
+    gen_tool_reference.render(cats, build_body, NAME2KEY, DESC, SCRIPT, home)
+    sys.exit(0)
+
 # ── render ────────────────────────────────────────────────────────
 out = []
 w = out.append
@@ -322,35 +363,7 @@ for c in cats:
         if DESC.get(key):
             w(DESC[key])
             w("")
-        body = []
-        special = SPECIAL.get(t["name"])
-        sp = special() if special else None
-        if sp is not None:
-            body = sp
-        else:
-            for desc, cmd in t["cmds"]:
-                if cmd.startswith("MKDIR "):
-                    body.append(f'mkdir -p "{homep(cmd[6:])}"')
-                elif desc == "WOULD":
-                    if "bloodhound-stop" in cmd:
-                        body.append(BH_CTL)
-                    elif "wrapper script to /usr/local/bin/udpz" in cmd:
-                        body.append(UDPZ_WRAPPER)
-                    elif "PATH block" in cmd:
-                        continue
-                    else:
-                        body.append(f"# {cmd}")
-                elif desc == "Run":
-                    body.append(cmd)
-                else:
-                    body.extend(convert(cmd))
-        # de-duplicate repeated mkdir lines
-        seen, final = set(), []
-        for b in body:
-            if b.startswith("mkdir -p") and b in seen:
-                continue
-            seen.add(b)
-            final.append(b)
+        final = build_body(t)
         if final:
             w("```bash")
             w("\n".join(final))

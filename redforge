@@ -3736,7 +3736,7 @@ ${CYAN}SYSTEM & VM SETUP${NC}
   fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
-  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | status)
+  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | fix-paths | status)
   terminal [theme|black|kali|<theme>] [--transparency 0-100]
                               QTerminal background: a tint of your shell theme (default), pure black, or Kali's
                               see-through default (kali). Transparency 0 = solid
@@ -5005,6 +5005,80 @@ id_stage2_rename() {
   info "Done. Log out, log in as '${nu}', then run:  ./${APP_CMD} identity cleanup"
 }
 
+# ── leftover paths to the old home folder ────────────────────────────────────────
+# usermod -m moves /home/<old> to /home/<new>, but settings files that spell out the old path
+# (QTerminal's bookmarks file, PATH lines in ~/.zshrc / ~/.zprofile, pipx/venv launchers, XFCE
+# settings, links) keep pointing at a folder that no longer exists. This finds them in your
+# settings — dotfiles in ~, ~/.config, ~/.local, ~/.ssh; never ~/Desktop, documents, shell
+# history, backups or browser profiles — and rewrites /home/<old> to /home/<new> after a backup.
+ID_PATH_RX() { printf '/home/%s(/|$|[^A-Za-z0-9_.-])' "$1"; }
+id_old_ref_files() {  # old — text files under your settings that mention /home/<old>
+  local old="$1" rx; rx="$(ID_PATH_RX "$old")"
+  {
+    find "$HOME" -maxdepth 1 -type f -name '.*' ! -name '.*history' ! -name '*.bak*' ! -name '.*.swp' -print0 2>/dev/null
+    find "$HOME/.config" "$HOME/.local" "$HOME/.ssh" -xdev \( -path "$HOME/.local/share/Trash" \
+      -o -path "$HOME/.config/google-chrome" -o -path "$HOME/.config/chromium" -o -path "$HOME/.config/BraveSoftware" \
+      -o -path "$HOME/.config/redforge" -o -name .git \) -prune -o -type f -size -2M ! -name '*.bak*' -print0 2>/dev/null
+  } | xargs -0 -r grep -lIE "$rx" 2>/dev/null
+}
+id_old_ref_links() {  # old — links in ~/.config / ~/.local whose target is under /home/<old>
+  find "$HOME/.config" "$HOME/.local" -xdev -type l \( -lname "/home/$1" -o -lname "/home/$1/*" \) 2>/dev/null
+}
+id_fix_old_paths() {  # [old-user] [new-user] — find + rewrite leftover /home/<old> paths (asks first)
+  local old="${1:-}" new="${2:-$(whoami)}" files links f n=0 bk c xf ch p v
+  if [ -z "$old" ]; then
+    id_load_conf; old="${ID_OLD_USER:-}"
+    if [ -z "$old" ] || [ "$old" = "$new" ]; then
+      old=""; for c in kali parrot; do [ "$c" != "$new" ] && ! id "$c" &>/dev/null && [ -n "$(id_old_ref_files "$c" | head -1)" ] && { old="$c"; break; }; done
+    fi
+  fi
+  section "Leftover paths to the old home folder"
+  [ -n "$old" ] || { info "No settings point at /home/kali or /home/parrot — nothing to fix."; return 0; }
+  id_valid_user "$old" || { error "'$old' isn't a valid username."; return 1; }
+  [ "$old" != "$new" ] || { error "Old and new username are both '$new'."; return 1; }
+  if [ -d "/home/$old" ]; then warn "/home/$old still exists — these paths may be correct. Nothing changed."; return 0; fi
+  files="$(id_old_ref_files "$old")"; links="$(id_old_ref_links "$old")"
+  if [ -z "$files$links" ]; then info "Nothing in your settings points at /home/$old any more."; return 0; fi
+  echo -e "  These still point at ${BOLD}/home/$old${NC}, which no longer exists — they'll point at ${BOLD}/home/$new${NC}:"
+  while IFS= read -r f; do [ -n "$f" ] && { n=$((n+1)); echo -e "    ${DIM}${f/#$HOME/\~}${NC}  ($(grep -cE "$(ID_PATH_RX "$old")" "$f") line(s))"; }; done <<<"$files"
+  while IFS= read -r f; do [ -n "$f" ] && { n=$((n+1)); echo -e "    ${DIM}${f/#$HOME/\~}${NC}  (link → $(readlink "$f"))"; }; done <<<"$links"
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would back up these $n item(s) to ~/.config/redforge/ and rewrite /home/$old → /home/$new"; return 0; fi
+  if [ "$ASSUME_YES" != true ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Rewrite them? A backup is taken first. [Y/n]: ")" c
+    [[ "$c" =~ ^[Nn]$ ]] && { note "Left as they are. Run it later: ./${APP_CMD} identity fix-paths"; return 0; }
+  fi
+  mkdir -p "$HOME/.config/redforge"; bk="$HOME/.config/redforge/old-home-paths-$(date +%Y%m%d-%H%M%S).tar.gz"
+  # shellcheck disable=SC2086
+  { printf '%s\n' "$files"; printf '%s\n' "$links"; } | sed '/^$/d' | sed "s|^$HOME/||" | tar -C "$HOME" -czf "$bk" -T - 2>/dev/null \
+    && info "Backup: ${bk/#$HOME/\~}" || { error "Couldn't write the backup — nothing changed."; return 1; }
+  local sedx="s#/home/${old}(/|\$|[^A-Za-z0-9_.-])#/home/${new}\\1#g"
+  xf=false; pgrep -u "$(id -u)" -x xfconfd >/dev/null 2>&1 && command -v xfconf-query >/dev/null 2>&1 && xf=true
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      "$HOME/.config/qterminal.org/qterminal.ini")
+        if pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; then
+          # QTerminal writes this file back when it closes — fix it right after that
+          setsid -f bash -c 'while pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; do sleep 1; done; sleep 1; sed -i -E "$2" "$1"' _ "$f" "$sedx" >/dev/null 2>&1 </dev/null
+          info "${f/#$HOME/\~}: fixed as soon as you close every QTerminal window (it rewrites this file on exit)"; continue
+        fi ;;
+      "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/"*.xml)
+        if [ "$xf" = true ]; then   # the settings daemon owns these files — change them through it
+          ch="$(basename "$f" .xml)"
+          xfconf-query -c "$ch" -lv 2>/dev/null | while read -r p v; do
+            [[ "$v" =~ /home/${old}(/|$|[^A-Za-z0-9_.-]) ]] && xfconf-query -c "$ch" -p "$p" -s "$(sed -E "$sedx" <<<"$v")"
+          done
+          info "${f/#$HOME/\~}: updated through xfconf"; continue
+        fi ;;
+    esac
+    sed -i -E "$sedx" "$f" && info "${f/#$HOME/\~}"
+  done <<<"$files"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    ln -sfn "$(readlink "$f" | sed -E "$sedx")" "$f" && info "${f/#$HOME/\~} → $(readlink "$f")"
+  done <<<"$links"
+  note "Open a new terminal (or log out and back in) so programs re-read the fixed settings."
+}
 id_stage3_cleanup() {
   id_load_conf
   local nu="${ID_NEW_USER:-$(whoami)}" ta="${ID_TEMP_ADMIN:-temp_admin}"
@@ -5019,6 +5093,7 @@ id_stage3_cleanup() {
     warn "Temp admin '${ta}' not found — nothing to remove."
   fi
   echo ""
+  if [ -n "$ID_OLD_USER" ] && [ "$ID_OLD_USER" != "$nu" ]; then id_fix_old_paths "$ID_OLD_USER" "$nu"; echo ""; fi
   if [ "$DRY_RUN" = true ]; then
     echo -e "${DIM}[dry-run]${NC} would offer to run passwd for '$(whoami)'"
   else
@@ -5078,9 +5153,10 @@ cmd_identity() {
     cleanup)         id_stage3_cleanup ;;
     hostname)        cmd_identity_hostname "${2:-}" ;;
     username|user)   id_change_username ;;
+    fix-paths|paths) id_fix_old_paths "${2:-}" ;;
     status)          cmd_identity_status ;;
     "")              identity_menu ;;
-    *)               error "Usage: ./${APP_CMD} identity [init|rename|cleanup|username|hostname [name]|status]"; return 1 ;;
+    *)               error "Usage: ./${APP_CMD} identity [init|rename|cleanup|username|hostname [name]|fix-paths [old-user]|status]"; return 1 ;;
   esac
 }
 
@@ -5101,6 +5177,7 @@ identity_menu() {
     esac
     ui_item "Change username" user "Same 3 stages as above, without the hostname: create a temp admin → log in as it and rename kali/parrot to your name → log in as you and remove the admin. UID, groups, files and home kept." "$(whoami)" "$DIM"
     ui_item "Change hostname only" host "Set a new hostname now (updates /etc/hostname and /etc/hosts). No account changes." "$(hostname)" "$DIM"
+    ui_item "Fix leftover /home/kali paths" paths "After a rename: settings that still point at the old home folder (QTerminal bookmarks, PATH lines in ~/.zshrc, launchers, links) are shown, backed up and rewritten to your home. Stage 3 does this too." "" ""
     ui_head "STAGES (manual)"
     ui_item "Stage 1: init — hostname + temp admin" s1 "Asks for the hostname, your new username and a temp admin name/password. Run it as kali/parrot." "" ""
     ui_item "Stage 2: rename — default user → your name" s2 "Renames kali/parrot to your username (usermod -l / -m -d, groupmod -n). Run it as the temp admin." "" ""
@@ -5118,6 +5195,7 @@ identity_menu() {
             esac; pauseenter ;;
       user) id_change_username; pauseenter ;;
       host) cmd_identity_hostname; pauseenter ;;
+      paths) id_fix_old_paths; pauseenter ;;
       s1)   id_stage1_init; pauseenter ;;
       s2)   id_stage2_rename; pauseenter ;;
       s3)   id_stage3_cleanup; pauseenter ;;
@@ -5148,6 +5226,7 @@ identity_menu_plain() {
     echo -e "  ${GREEN}4)${NC} Stage 2: rename   ${DIM}(rename kali/parrot → your user)${NC}"
     echo -e "  ${GREEN}5)${NC} Stage 3: cleanup  ${DIM}(delete temp admin, set password)${NC}"
     echo -e "  ${GREEN}6)${NC} Change username   ${DIM}(same stages, hostname unchanged)${NC}"
+    echo -e "  ${GREEN}7)${NC} Fix leftover /home/kali paths ${DIM}(settings that still point at the old home)${NC}"
     echo -e "  ${YELLOW}B)${NC} Back\n"
     menu_read "${CYAN}?${NC} Choice: "
     case "$choice" in
@@ -5160,6 +5239,7 @@ identity_menu_plain() {
       4) id_stage2_rename; pauseenter ;;
       5) id_stage3_cleanup; pauseenter ;;
       6) id_change_username; pauseenter ;;
+      7) id_fix_old_paths; pauseenter ;;
       [Bb]|__eof__) return ;;
       '') ;;
       *) warn "Invalid choice."; sleep 1 ;;
