@@ -211,6 +211,24 @@ PY
   OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
   OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
 
+  section "terminal background (QTerminal)"
+  OUT="$(rf --dry-run terminal --transparency 300)"; assert_has "terminal rejects a transparency over 100" 'takes 0-100'
+  OUT="$(rf --dry-run terminal bogus)";              assert_has "terminal rejects an unknown background" 'Usage: .*terminal'
+  if command -v qterminal >/dev/null 2>&1; then
+    OUT="$(rf --dry-run terminal)"
+    assert_lacks "terminal dry-run has no runtime errors" "$BAD_PATTERN"
+    assert_has   "terminal defaults to the shell theme's tint" 'would install the RedForge-Kali-Red QTerminal scheme'
+    assert_has   "terminal dry-run would switch QTerminal (solid by default)" 'colorScheme=RedForge-Kali-Red, TerminalTransparency=0'
+    OUT="$(rf --dry-run terminal blood --transparency 20)"; assert_has "terminal <theme> --transparency 20" 'colorScheme=RedForge-Blood, TerminalTransparency=20'
+    OUT="$(rf --dry-run terminal black)"; assert_has "terminal black" 'RedForge-Black'
+    [ ! -e "$T/.config/qterminal.org/qterminal.ini" ] && ok "terminal dry-run created no qterminal.ini" || nok "terminal dry-run wrote qterminal.ini"
+    OUT="$(rf --dry-run shell --theme ghost --style classic)"; assert_has "shell points to the terminal background option" 'Terminal background: match it'
+  else
+    OUT="$(rf --dry-run terminal)"; assert_has "terminal without QTerminal says so" "QTerminal isn't installed"
+  fi
+  while read -r l; do case "$l" in PASS*) ok "terminal ini: ${l#PASS }" ;; FAIL*) nok "terminal ini: ${l#FAIL }" ;; esac
+  done < <(bash ci/helpers/terminal-ini.sh "$RF" 2>&1)
+
   section "wallpaper + login background"
   OUT="$(rf --dry-run wallpaper)"
   assert_lacks "wallpaper dry-run has no runtime errors" "$BAD_PATTERN"
@@ -225,6 +243,15 @@ PY
   else
     assert_has "wallpaper restore with nothing changed says so" 'Nothing to restore'
   fi
+  OUT="$(rf --dry-run wallpaper --desktop-only)"
+  assert_has "wallpaper --desktop-only sets the desktop" '━━ Desktop wallpaper ━'
+  assert_lacks "wallpaper --desktop-only leaves the login screen alone" 'greeter.conf and set'
+  OUT="$(rf --dry-run wallpaper --login-only)"
+  assert_has "wallpaper --login-only titles the login + lock screen" 'Login \+ lock screen background'
+  assert_lacks "wallpaper --login-only leaves the desktop alone" 'XFCE backdrop|gsettings|plasma-apply'
+  OUT="$(rf --dry-run wallpaper restore --login-only)"; assert_has "wallpaper restore --login-only restores only the login screen" 'Restore login \+ lock screen'
+  OUT="$(rf --dry-run wallpaper restore --desktop-only)"; assert_has "wallpaper restore --desktop-only restores only the desktop" 'Restore desktop wallpaper'
+  assert_lacks "wallpaper restore --desktop-only leaves the greeter config alone" 'Restoring .*greeter'
   OUT="$(rf --dry-run newvm)"; assert_has "newvm dry-run includes the wallpaper step" 'Wallpaper \+ login background'
   if command -v script >/dev/null 2>&1; then
     local nvq; nvq="$(dirname "$RF")/ci/helpers/newvm-wallpaper-question.sh"

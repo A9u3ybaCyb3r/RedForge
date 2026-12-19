@@ -125,9 +125,9 @@ cat > /tmp/wp-test.sh <<WPEOF
 export XDG_CURRENT_DESKTOP=XFCE
 if [ "\$1" = apply ]; then
   xfconf-query -c xfce4-desktop -n -p $XP/last-image -t string -s /usr/share/old-wallpaper.jpg
-  bash $RF wallpaper
+  bash $RF wallpaper "\${@:2}"
 else
-  bash $RF wallpaper restore
+  bash $RF wallpaper restore "\${@:2}"
 fi
 echo "XF=\$(xfconf-query -c xfce4-desktop -p $XP/last-image) STYLE=\$(xfconf-query -c xfce4-desktop -p $XP/image-style 2>/dev/null)"
 WPEOF
@@ -145,6 +145,15 @@ if command -v xfconf-query >/dev/null && command -v dbus-run-session >/dev/null;
   OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh restore" | strip)"
   grep -q "XF=/usr/share/old-wallpaper.jpg" <<<"$OUT" && ok "restore: previous XFCE wallpaper back" || nok "restore desktop" "$OUT"
   cmp -s $G /tmp/greeter.orig && ok "restore: greeter config back to the original" || nok "restore greeter" "$(cat $G)"
+  # only one of the two
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh apply --desktop-only" | strip)"
+  grep -q "XF=$IMG STYLE=5" <<<"$OUT" && cmp -s $G /tmp/greeter.orig && ok "--desktop-only: wallpaper set, login screen untouched" || nok "--desktop-only" "$OUT"$'\n'"$(cat $G)"
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh restore --desktop-only" | strip)"
+  grep -q "XF=/usr/share/old-wallpaper.jpg" <<<"$OUT" && cmp -s $G /tmp/greeter.orig && ok "restore --desktop-only: wallpaper back, login screen untouched" || nok "restore --desktop-only" "$OUT"
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh apply --login-only" | strip)"
+  grep -q "XF=/usr/share/old-wallpaper.jpg" <<<"$OUT" && grep -qx "background = $IMG" $G && ok "--login-only: login screen set, desktop untouched" || nok "--login-only" "$OUT"$'\n'"$(cat $G)"
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh restore --login-only" | strip)"
+  grep -q "XF=/usr/share/old-wallpaper.jpg" <<<"$OUT" && cmp -s $G /tmp/greeter.orig && ok "restore --login-only: login screen back, desktop untouched" || nok "restore --login-only" "$OUT"$'\n'"$(cat $G)"
 else
   nok "wallpaper test needs xfconf + dbus-run-session (apt install failed)"
 fi

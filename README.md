@@ -12,6 +12,7 @@ own python3, which Kali and Parrot ship by default).
 automates as plain commands: [New VM setup](docs/manual/installation/01-new-vm-setup.md),
 [dev toolchains](docs/manual/installation/02-dev-toolchains.md),
 [every tool](docs/manual/installation/03-tools-by-category.md),
+[terminal background](docs/manual/terminal/terminal-background.md),
 [wallpaper + login background](docs/manual/wallpaper/wallpaper-and-login-background.md) and
 [username + hostname](docs/manual/identity/username-and-hostname.md).
 
@@ -292,18 +293,64 @@ the hostname question: the hostname stays as it is.
 
 `identity hostname <name>` changes only the hostname. Snapshot the VM first.
 
+### Terminal background (`terminal`)
+
+Kali's QTerminal uses the **Kali-Dark** scheme: a grey-blue background that
+is slightly see-through (95% opacity + 5% terminal transparency), so the
+wallpaper shows behind the text. Menu **SYSTEM & MORE → Terminal
+background** replaces it:
+
+| Choice | Background |
+|---|---|
+| Match my shell theme | a solid dark tint of your prompt theme (`RedForge-<Theme>`, e.g. near-black red for `blood`, navy for `blue-team`, the official Dracula / Tokyo Night colors) |
+| Pure black | `RedForge-Black` |
+| Any theme's tint | pick another theme's background without changing your prompt |
+| Kali default | puts back what you had before (Kali-Dark, 5%) |
+
+Then choose how see-through: **Solid** (0%), **Slightly** (10%), **See-through**
+(20%) or **Very** (35%).
+
+```bash
+./redforge terminal                        # your shell theme's tint, solid
+./redforge terminal black --transparency 10
+./redforge terminal blood -t 20            # any theme: kali-red matrix red-team blue-team …
+./redforge terminal kali                   # back to Kali's see-through default
+```
+
+- Once you use a RedForge background, picking another theme in **Shell**
+  switches the terminal to that theme's tint automatically (same
+  transparency). `matrix` still switches to pure black on its own.
+- The schemes are installed next to QTerminal's own
+  (`/usr/share/qtermwidget6/color-schemes/`, needs sudo); `qterminal.ini`
+  is backed up before every change.
+- QTerminal saves its settings when it closes, so if it's open (it usually
+  is — you're running the script in it), the change is queued and written
+  the moment you close the last QTerminal window. To see it right away:
+  right-click → **Preferences → Appearance → Color scheme**.
+- Other terminals: set the colors in their own preferences.
+
 ### Wallpaper + login background (`wallpaper`)
 
 Menu: **SYSTEM & MORE → Wallpaper + login background**. Pick an image that
 ships with RedForge (`assets/wallpapers/`, currently
-`Sith-Darkside-Hacker.png`) or type the path of your own, and it becomes
-both the desktop wallpaper and the login-screen background.
+`Sith-Darkside-Hacker.png`) or type the path of your own, then choose where
+it goes:
+
+| Choice | Changes |
+|---|---|
+| Desktop wallpaper + login screen | both, with the same image |
+| Desktop wallpaper only | the desktop; the login screen stays as it is |
+| Login + lock screen only | the screen behind the login and lock prompt (on Kali the lock screen is the same LightDM screen); the desktop stays as it is |
+
+**Restore the originals…** offers the same three choices.
 
 ```bash
 ./redforge wallpaper                          # the shipped image, desktop + login
 ./redforge wallpaper ~/Pictures/other.jpg     # any .png/.jpg/.webp/.svg
-./redforge wallpaper --desktop-only           # or --login-only
-./redforge wallpaper restore                  # put the originals back
+./redforge wallpaper --desktop-only           # only the desktop wallpaper
+./redforge wallpaper --login-only             # only the login + lock screen
+./redforge wallpaper restore                  # put both originals back
+./redforge wallpaper restore --login-only     # or just one (--desktop-only)
 ```
 
 - The image is copied to `/usr/share/backgrounds/redforge/` (the login
@@ -315,7 +362,8 @@ both the desktop wallpaper and the login-screen background.
   Slick greeter — `background = <image>` and the per-user background turned
   off, other settings untouched, original saved as `<file>.redforge.bak`.
   GDM isn't changed (its background is part of the GNOME Shell theme).
-- `restore` puts the greeter backup and your previous wallpaper back.
+- `restore` puts the greeter backup and your previous wallpaper back — or
+  only one of them with `--desktop-only` / `--login-only`.
 - **New VM setup** asks once, up front, whether to set the shipped wallpaper
   (`[Y/n]`); it's applied at the end. Answer no and everything else still
   runs; if the step fails, the setup still finishes. Unattended runs
@@ -386,7 +434,7 @@ failed, a VPN up and a target set:
    | Theme | Colors |
    |---|---|
    | `kali-red` (default) | red frame, green user and host — the current Kali look |
-   | `matrix` | green on black: dim frame, bright user, pale path, yellow venv, white typed commands; installs a pure-black QTerminal scheme (`RedForge-Matrix`) |
+   | `matrix` | green on black: dim frame, bright user, pale path, yellow venv, white typed commands; switches QTerminal to pure black (`RedForge-Matrix`) — see [Terminal background](#terminal-background-terminal) for every theme |
    | `red-team` | bright red frame, white user and path, red host |
    | `blue-team` | electric blue frame, white user, cyan host |
    | `purple-team` | red user, blue host, violet frame |

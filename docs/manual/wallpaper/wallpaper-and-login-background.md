@@ -4,6 +4,10 @@ What `./redforge wallpaper` (menu **SYSTEM & MORE → Wallpaper + login backgrou
 commands. The image that ships with RedForge is `assets/wallpapers/Sith-Darkside-Hacker.png`; any
 `.png`, `.jpg`, `.jpeg`, `.webp` or `.svg` works the same way.
 
+**Only want one of them?** The steps are independent: do 1 + 2 for the desktop wallpaper only, or
+1 + 3 for the login + lock screen only (on Kali the lock screen is the same LightDM screen). That's
+what `./redforge wallpaper --desktop-only` / `--login-only` do.
+
 Run the desktop steps **from a terminal inside your desktop session** (not over SSH, not as root):
 they talk to the desktop's settings service.
 

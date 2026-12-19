@@ -3171,105 +3171,169 @@ cmd_shell_restore_latest() {
   [ -n "$b" ] && cp -p "$b" "$HOME/.zshrc" && warn "Restored ~/.zshrc from $(basename "$b")."
 }
 
-# ── terminal color scheme for the matrix theme (QTerminal, Kali's default terminal) ─────
-# Pure black background, pale-green default text, and a readable 16-color palette (the stock
-# dark blue is hard to read on black). Installed next to QTerminal's own schemes.
-QTERM_SCHEME_NAME="RedForge-Matrix"
+# ── terminal background (QTerminal, Kali's default terminal) ─────────────────────────
+# Kali ships QTerminal with the Kali-Dark scheme: a grey-blue background at 95% opacity plus 5%
+# terminal transparency, so the wallpaper shows through. RedForge can swap it for a solid dark
+# background tinted to each prompt theme (RedForge-<Theme>), pure black, and choose how
+# see-through it is — or put Kali's back. Schemes go next to QTerminal's own (needs sudo).
+# The 16-color palette is the same readable set for every theme (the stock dark blue is hard to
+# read on near-black). QTerminal saves its settings when it closes, so while it's open the change
+# is queued and written the moment the last QTerminal window closes.
+QTERM_SCHEME_NAME="RedForge-Matrix"   # kept: the name earlier versions installed for matrix
+QTERM_INI="$HOME/.config/qterminal.org/qterminal.ini"
+TERM_PREV="$HOME/.config/redforge/terminal.prev"
+TERM_PIDF="$HOME/.config/redforge/qterminal-pending.pid"
+declare -A TERM_BG=( [kali-red]="22,10,12" [red-team]="20,6,8" [blood]="16,4,4" [matrix]="0,0,0"
+  [blue-team]="6,12,26" [purple-team]="16,8,26" [cyberpunk]="14,4,24" [ghost]="14,14,16"
+  [dracula]="40,42,54" [tokyo-night]="26,27,38" [black]="0,0,0" )
+declare -A TERM_FG=( [kali-red]="230,230,230" [red-team]="235,230,230" [blood]="235,225,225" [matrix]="200,240,200"
+  [blue-team]="220,230,245" [purple-team]="230,225,245" [cyberpunk]="235,235,255" [ghost]="225,225,225"
+  [dracula]="248,248,242" [tokyo-night]="192,202,245" [black]="220,220,220" )
 qterm_scheme_dir() { local d; for d in /usr/share/qtermwidget6/color-schemes /usr/share/qtermwidget5/color-schemes; do [ -d "$d" ] && { echo "$d"; return 0; }; done; return 1; }
-qterm_matrix_scheme() { cat <<'EOF'
-[General]
-Description=RedForge Matrix
-Blur=false
-Opacity=1
-
-[Background]
-Color=0,0,0
-
-[BackgroundIntense]
-Color=0,0,0
-
-[Foreground]
-Color=200,240,200
-
-[ForegroundIntense]
-Color=235,255,235
-
-[Color0]
-Color=0,0,0
-
-[Color0Intense]
-Color=100,110,100
-
-[Color1]
-Color=255,60,60
-
-[Color1Intense]
-Color=255,100,100
-
-[Color2]
-Color=0,215,0
-
-[Color2Intense]
-Color=0,255,70
-
-[Color3]
-Color=255,215,0
-
-[Color3Intense]
-Color=255,255,95
-
-[Color4]
-Color=80,150,255
-
-[Color4Intense]
-Color=120,180,255
-
-[Color5]
-Color=215,95,215
-
-[Color5Intense]
-Color=255,135,255
-
-[Color6]
-Color=0,215,215
-
-[Color6Intense]
-Color=95,255,255
-
-[Color7]
-Color=208,208,208
-
-[Color7Intense]
-Color=255,255,255
-EOF
+term_scheme_name() {  # theme|black → RedForge-<Name>
+  case "$1" in matrix) echo "$QTERM_SCHEME_NAME" ;; *) echo "RedForge-$(sed -E 's/(^|-)([a-z])/\1\u\2/g' <<<"$1")" ;; esac
 }
-shell_terminal_scheme() {
-  [ "$PROMPT_THEME" = matrix ] || return 0
-  command -v qterminal >/dev/null 2>&1 || { note "Matrix looks best on a pure black terminal background — set it in your terminal's preferences."; return 0; }
-  local dir file ini="$HOME/.config/qterminal.org/qterminal.ini"
-  dir="$(qterm_scheme_dir)" || { warn "QTerminal's color-scheme folder wasn't found — set a black background in its preferences."; return 0; }
-  file="$dir/${QTERM_SCHEME_NAME}.colorscheme"
-  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would install the ${QTERM_SCHEME_NAME} QTerminal scheme (pure black) to $file"; return 0; fi
-  if ! cmp -s <(qterm_matrix_scheme) "$file" 2>/dev/null; then
-    ensure_sudo
-    if qterm_matrix_scheme | sudo tee "$file" >/dev/null 2>&1; then
-      info "QTerminal color scheme '${QTERM_SCHEME_NAME}' (pure black) installed"
-    else
-      warn "Couldn't install the ${QTERM_SCHEME_NAME} QTerminal scheme (needs sudo) — re-run './${APP_CMD} shell' in a terminal, or set a black background in QTerminal's preferences."
-      return 0
-    fi
+qterm_scheme_text() {  # theme|black
+  local bg="${TERM_BG[$1]}" fg="${TERM_FG[$1]}" c0i="110,110,110" n
+  [ "$1" = matrix ] && c0i="100,110,100"
+  n="$(term_scheme_name "$1")"; n="${n#RedForge-}"
+  printf '[General]\nDescription=RedForge %s\nBlur=false\nOpacity=1\n\n' "${n//-/ }"
+  printf '[Background]\nColor=%s\n\n[BackgroundIntense]\nColor=%s\n\n' "$bg" "$bg"
+  printf '[Foreground]\nColor=%s\n\n[ForegroundIntense]\nColor=235,255,235\n\n' "$fg"
+  printf '[Color0]\nColor=0,0,0\n\n[Color0Intense]\nColor=%s\n\n' "$c0i"
+  printf '[Color%s]\nColor=%s\n\n[Color%sIntense]\nColor=%s\n\n' \
+    1 255,60,60 1 255,100,100   2 0,215,0 2 0,255,70     3 255,215,0 3 255,255,95 \
+    4 80,150,255 4 120,180,255  5 215,95,215 5 255,135,255 6 0,215,215 6 95,255,255
+  printf '[Color7]\nColor=208,208,208\n\n[Color7Intense]\nColor=255,255,255\n'
+}
+qterm_matrix_scheme() { qterm_scheme_text matrix; }
+qterm_ini_get() { [ -f "$QTERM_INI" ] && awk -F= -v k="$1" '/^\[/{g=($0=="[General]")} g&&$1==k{sub(/^[^=]*=/,"");print;exit}' "$QTERM_INI"; }
+qterm_ini_set() {  # file key value — inside [General]; added after the header when missing
+  local t; t="$(mktemp)" || return 1
+  awk -v k="$2" -v v="$3" '
+    /^\[/ { if (g && !done) { print k "=" v; done=1 } g=($0=="[General]") }
+    g && index($0, k "=")==1 { if (!done) print k "=" v; done=1; next }
+    { print }
+    END { if (!done) { if (!seen) print "[General]"; print k "=" v } }
+    /^\[General\]$/ { seen=1 }' "$1" > "$t" && cat "$t" > "$1"
+  rm -f "$t"
+}
+term_install_scheme() {  # theme|black — writes the .colorscheme file (sudo) unless it's current
+  local dir file
+  dir="$(qterm_scheme_dir)" || { warn "QTerminal's color-scheme folder wasn't found — set the background in QTerminal's preferences."; return 1; }
+  file="$dir/$(term_scheme_name "$1").colorscheme"
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would install the $(term_scheme_name "$1") QTerminal scheme (background ${TERM_BG[$1]}) to $file"; return 0; fi
+  cmp -s <(qterm_scheme_text "$1") "$file" 2>/dev/null && return 0
+  ensure_sudo
+  if qterm_scheme_text "$1" | sudo tee "$file" >/dev/null 2>&1; then
+    info "QTerminal color scheme '$(term_scheme_name "$1")' installed"
+  else
+    warn "Couldn't install the $(term_scheme_name "$1") QTerminal scheme (needs sudo)."; return 1
   fi
-  if grep -q "^colorScheme=${QTERM_SCHEME_NAME}$" "$ini" 2>/dev/null; then return 0; fi
+}
+term_set() {  # scheme transparency — switch QTerminal now, or as soon as it closes
+  local sc="$1" tr="$2" cs ct
+  [ -f "$QTERM_INI" ] || [ "$DRY_RUN" = true ] || { mkdir -p "$(dirname "$QTERM_INI")"; printf '[General]\n' > "$QTERM_INI"; }
+  cs="$(qterm_ini_get colorScheme)"; ct="$(qterm_ini_get TerminalTransparency)"
+  if [ "$cs" = "$sc" ] && [ "${ct:-0}" = "$tr" ] && [ ! -f "$TERM_PIDF" ]; then info "QTerminal already uses $sc at ${tr}% transparency."; return 0; fi
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would set QTerminal: colorScheme=$sc, TerminalTransparency=$tr (backup of qterminal.ini first)"; return 0; fi
+  mkdir -p "$(dirname "$TERM_PREV")"
+  [ -s "$TERM_PREV" ] || [[ "${cs:-}" == RedForge-* ]] || printf 'colorScheme=%s\nTerminalTransparency=%s\n' "${cs:-Kali-Dark}" "${ct:-5}" > "$TERM_PREV"
+  [ -f "$TERM_PIDF" ] && { kill "$(cat "$TERM_PIDF")" 2>/dev/null; rm -f "$TERM_PIDF"; }
   if pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; then
-    # a running QTerminal writes its settings back on exit, so editing the file now would be undone
-    note "To switch QTerminal to it: right-click → Preferences → Appearance → Color scheme: ${QTERM_SCHEME_NAME}"
-    note "and set Terminal transparency to 0 % there for a solid black background."
-  elif [ -f "$ini" ]; then
-    cp -p "$ini" "${ini}.bak.$(date +%s)"
-    sed -i "s/^colorScheme=.*/colorScheme=${QTERM_SCHEME_NAME}/; s/^TerminalTransparency=.*/TerminalTransparency=0/" "$ini"
-    grep -q '^colorScheme=' "$ini" || echo "colorScheme=${QTERM_SCHEME_NAME}" >> "$ini"
-    info "QTerminal set to ${QTERM_SCHEME_NAME} (previous settings backed up next to qterminal.ini)"
+    # a running QTerminal writes its settings back when it closes — write ours right after that
+    setsid -f bash -c "$(declare -f qterm_ini_set)"'
+      echo $$ > "$1"
+      while pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; do sleep 1; done
+      sleep 1; cp -p "$2" "$2.bak.$(date +%s)"
+      qterm_ini_set "$2" colorScheme "$3"; qterm_ini_set "$2" TerminalTransparency "$4"
+      rm -f "$1"' _ "$TERM_PIDF" "$QTERM_INI" "$sc" "$tr" >/dev/null 2>&1 </dev/null
+    info "Saved: QTerminal switches to $sc (${tr}% transparency) when you close every QTerminal window."
+    note "Close all QTerminal windows and open a new one to see it. Want it right now in this window?"
+    note "Right-click → Preferences → Appearance → Color scheme: $sc · Terminal transparency: ${tr}%"
+  else
+    cp -p "$QTERM_INI" "${QTERM_INI}.bak.$(date +%s)"
+    qterm_ini_set "$QTERM_INI" colorScheme "$sc"; qterm_ini_set "$QTERM_INI" TerminalTransparency "$tr"
+    info "QTerminal set to $sc, ${tr}% transparency (previous settings backed up next to qterminal.ini)"
   fi
+}
+cmd_terminal() {  # [theme|black|kali|<theme>] [--transparency 0-100]
+  local what=theme tr="" a key
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --transparency|-t) [[ "${1:-}" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { error "--transparency takes 0-100 (0 = solid)."; return 1; }; tr="$1"; shift ;;
+      theme|black|kali|default) what="$a" ;;
+      *) [ -n "${TERM_BG[$a]:-}" ] || { error "Usage: ./${APP_CMD} terminal [theme|black|kali|<theme>] [--transparency 0-100]   themes: ${PROMPT_THEMES[*]}"; return 1; }; what="$a" ;;
+    esac
+  done
+  command -v qterminal >/dev/null 2>&1 || { warn "QTerminal isn't installed — this sets QTerminal's background (Kali's default terminal). Other terminals: use their preferences."; return 1; }
+  case "$what" in
+    kali|default)
+      section "Terminal background — Kali default"
+      local sc=Kali-Dark t=5
+      [ -s "$TERM_PREV" ] && { sc="$(sed -n 's/^colorScheme=//p' "$TERM_PREV")"; t="$(sed -n 's/^TerminalTransparency=//p' "$TERM_PREV")"; }
+      term_set "${sc:-Kali-Dark}" "${tr:-${t:-5}}" && { [ "$DRY_RUN" = true ] || rm -f "$TERM_PREV"; }
+      return ;;
+    theme) shell_conf_load; key="${PROMPT_THEME:-kali-red}" ;;
+    *) key="$what" ;;
+  esac
+  section "Terminal background — $(term_scheme_name "$key")"
+  echo -e "  ${DIM}Background${NC}  rgb(${TERM_BG[$key]})   ${DIM}Text${NC}  rgb(${TERM_FG[$key]})   ${DIM}Transparency${NC}  ${tr:-0}%"
+  term_install_scheme "$key" || return 1
+  term_set "$(term_scheme_name "$key")" "${tr:-0}"
+}
+shell_terminal_scheme() {  # after 'shell': keep a RedForge terminal background in step with the theme
+  local cur tr
+  command -v qterminal >/dev/null 2>&1 || { [ "$PROMPT_THEME" = matrix ] && note "Matrix looks best on a pure black terminal background — set it in your terminal's preferences."; return 0; }
+  cur="$(qterm_ini_get colorScheme)"; tr="$(qterm_ini_get TerminalTransparency)"
+  if [[ "$cur" == RedForge-* && "$cur" != RedForge-Black ]]; then
+    term_install_scheme "$PROMPT_THEME" && term_set "$(term_scheme_name "$PROMPT_THEME")" "${tr:-0}"
+  elif [ "$PROMPT_THEME" = matrix ] && [ "$cur" != RedForge-Black ]; then
+    term_install_scheme matrix && term_set "$QTERM_SCHEME_NAME" 0
+  else
+    note "Terminal background: match it to the '$PROMPT_THEME' theme with ./${APP_CMD} terminal (menu: Terminal background)."
+  fi
+}
+term_menu_ui() {
+  local start="" v t cur tr
+  while true; do
+    shell_conf_load; cur="$(qterm_ini_get colorScheme)"; tr="$(qterm_ini_get TerminalTransparency)"
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="Terminal background — now ${cur:-default} · ${tr:-0}% see-through"
+    ui_head "BACKGROUND"
+    ui_item "Match my shell theme" theme "A solid dark background tinted to your prompt theme ('${PROMPT_THEME}'), with readable colors. Changes again automatically when you pick another theme in 'Shell'." "$PROMPT_THEME" "$DIM"
+    ui_item "Pure black" black "Solid black behind the text — highest contrast, nothing shows through." "" ""
+    ui_item "Kali default (see-through grey)" kali "Back to what you had before RedForge changed it (Kali-Dark, 5% transparency)." "" ""
+    ui_head "ANY THEME'S TINT"
+    for t in "${PROMPT_THEMES[@]}"; do
+      ui_item "$t" "$t" "Background rgb(${TERM_BG[$t]}), text rgb(${TERM_FG[$t]})." "$([ "$cur" = "$(term_scheme_name "$t")" ] && echo current)" "$GREEN"
+    done
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter choose · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; v="${UI_VAL[$UI_PICK]}"
+    case "$v" in
+      back) return 0 ;;
+      kali) clear 2>/dev/null || true; cmd_terminal kali; pauseenter ;;
+      *) term_pick_transparency || continue
+         clear 2>/dev/null || true; cmd_terminal "$v" --transparency "$WP_ANS"; pauseenter ;;
+    esac
+  done
+}
+term_pick_transparency() {  # sets WP_ANS to 0/10/20/35
+  local o n l d
+  ui_reset; UI_HDRFN=ui_header_main; UI_TITLE="How see-through?"
+  ui_head "TRANSPARENCY"
+  for o in "0|Solid|Nothing shows through — easiest to read." "10|Slightly see-through|A hint of the wallpaper behind the text." "20|See-through|The wallpaper is clearly visible." "35|Very see-through|Mostly wallpaper — harder to read."; do
+    IFS='|' read -r n l d <<<"$o"
+    ui_item "$l" "$n" "$d" "$n%" "$DIM"
+  done
+  UI_HINT="↑↓ move · enter choose · esc back"; UI_START=""
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  WP_ANS="${UI_VAL[$UI_PICK]}"
 }
 
 # ── pickers (arrow keys) ───────────────────────────────────────────
@@ -3673,8 +3737,11 @@ ${CYAN}SYSTEM & VM SETUP${NC}
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
   identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | status)
-  wallpaper [image|restore]   Desktop wallpaper + login background (default: the image in assets/wallpapers;
-                              --desktop-only / --login-only)
+  terminal [theme|black|kali|<theme>] [--transparency 0-100]
+                              QTerminal background: a tint of your shell theme (default), pure black, or Kali's
+                              see-through default (kali). Transparency 0 = solid
+  wallpaper [image|restore]   Desktop wallpaper + login/lock screen background (default: the image in
+                              assets/wallpapers). Only one of them: --desktop-only or --login-only
   container [docker|podman|both]  Install a container engine (Docker and/or Podman) + compose
   mirror                      Fastest-Kali-mirror speedtest, then rewrite sources.list (on confirm)
   enable-root                 Opt-in, gated root-login enable (interactive only)
@@ -3710,7 +3777,7 @@ EOF
 # Suggest the closest known command for a typo.
 suggest_command() {
   local bad="$1" c
-  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity wallpaper container impacket enable-root maintenance doctor search version help; do
+  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity terminal wallpaper container impacket enable-root maintenance doctor search version help; do
     if [[ "$c" == "$bad"* || "$bad" == "$c"* || "${c//-/}" == *"${bad//-/}"* ]]; then
       echo "$c"; return 0
     fi
@@ -5226,22 +5293,23 @@ wp_set_login() {
 }
 
 cmd_wallpaper() {  # [image|restore] [--desktop-only|--login-only]
-  local img="" what=both a
+  local img="" what=both a restore=0
   for a in "$@"; do
     case "$a" in
       --desktop-only) what=desktop ;;
       --login-only)   what=login ;;
-      restore)        wp_restore; return ;;
+      restore)        restore=1 ;;
       -*) error "Usage: ./${APP_CMD} wallpaper [image|restore] [--desktop-only|--login-only]"; return 1 ;;
       *) img="$a" ;;
     esac
   done
+  [ "$restore" = 0 ] || { wp_restore "$what"; return; }
   if [ -z "$img" ]; then img="$(wp_shipped | head -1)"; fi
   [ -n "$img" ] || { error "No image given and none ship in $WP_ASSETS."; return 1; }
   [ -f "$img" ] || [ ! -f "$WP_ASSETS/$img" ] || img="$WP_ASSETS/$img"
   wp_is_image "$img" || { error "'$img' isn't a readable .png/.jpg/.jpeg/.webp/.svg image."; return 1; }
   img="$(readlink -f "$img")"
-  section "Wallpaper + login background"
+  section "$(wp_what_label "$what")"
   echo -e "  ${DIM}Image${NC}    $(basename "$img")"
   echo -e "  ${DIM}Desktop${NC}  $(wp_desktop || true)${DIM}   Login screen${NC}  $( g="$(wp_greeter)"; case "$g" in gtk) echo "LightDM (GTK greeter)" ;; slick) echo "LightDM (Slick greeter)" ;; gdm) echo "GDM" ;; *) echo "none found" ;; esac)"
   [ "$DRY_RUN" = true ] || ensure_sudo || return 1
@@ -5253,14 +5321,25 @@ cmd_wallpaper() {  # [image|restore] [--desktop-only|--login-only]
   return $rc
 }
 
-wp_restore() {
-  local conf done=0 de p v
-  section "Restore wallpaper + login background"
-  for conf in /etc/lightdm/lightdm-gtk-greeter.conf /etc/lightdm/slick-greeter.conf; do
+wp_what_label() {  # both|desktop|login → section title
+  case "$1" in
+    desktop) echo "Desktop wallpaper" ;;
+    login)   echo "Login + lock screen background" ;;
+    *)       echo "Wallpaper + login background" ;;
+  esac
+}
+wp_restore() {  # [both|desktop|login]
+  local what="${1:-both}" conf done=0 de p v
+  case "$what" in
+    desktop) section "Restore desktop wallpaper" ;;
+    login)   section "Restore login + lock screen background" ;;
+    *)       section "Restore wallpaper + login background" ;;
+  esac
+  [ "$what" = desktop ] || for conf in /etc/lightdm/lightdm-gtk-greeter.conf /etc/lightdm/slick-greeter.conf; do
     [ -f "$conf.redforge.bak" ] || continue
     dry_or_run "Restoring $(basename "$conf")" sudo cp -p "$conf.redforge.bak" "$conf" && done=1
   done
-  if [ -s "$WP_PREV" ]; then
+  if [ "$what" != login ] && [ -s "$WP_PREV" ]; then
     while IFS=$'\t' read -r de p v; do
       case "$de" in
         xfce)  [ -n "$v" ] && { [ "$DRY_RUN" = true ] && echo -e "${DIM}[dry-run]${NC} would set $p back to $v" || xfconf-query -c xfce4-desktop -p "$p" -s "$v" 2>/dev/null || xfconf-query -c xfce4-desktop -p "$p" -n -t string -s "$v"; } ;;
@@ -5269,9 +5348,13 @@ wp_restore() {
       esac
     done < "$WP_PREV"
     [ "$DRY_RUN" = true ] || rm -f "$WP_PREV"
-    done=1; info "Desktop wallpaper restored."
+    done=1; [ "$DRY_RUN" = true ] || info "Desktop wallpaper restored."
   fi
-  [ "$done" = 1 ] || note "Nothing to restore — RedForge hasn't changed the wallpaper or login screen here."
+  [ "$done" = 1 ] || case "$what" in
+    desktop) note "Nothing to restore — RedForge hasn't changed the desktop wallpaper here." ;;
+    login)   note "Nothing to restore — RedForge hasn't changed the login screen here." ;;
+    *)       note "Nothing to restore — RedForge hasn't changed the wallpaper or login screen here." ;;
+  esac
 }
 
 wallpaper_menu_ui() {
@@ -5281,11 +5364,11 @@ wallpaper_menu_ui() {
     UI_HDRFN=ui_header_main; UI_TITLE="Wallpaper + login background"
     ui_head "SHIPPED WITH REDFORGE"
     while IFS= read -r f; do
-      [ -n "$f" ] && ui_item "$(basename "${f%.*}" | tr '_-' '  ')" "img:$f" "Sets $(basename "$f") as your desktop wallpaper and the login-screen background (LightDM). Backs up the greeter config." "$(file -b "$f" 2>/dev/null | grep -o '[0-9]* x [0-9]*' | tr -d ' ')" "$DIM"
+      [ -n "$f" ] && ui_item "$(basename "${f%.*}" | tr '_-' '  ')" "img:$f" "Use $(basename "$f") — next you choose: desktop wallpaper + login screen, the desktop only, or the login/lock screen only." "$(file -b "$f" 2>/dev/null | grep -o '[0-9]* x [0-9]*' | tr -d ' ')" "$DIM"
     done < <(wp_shipped)
     ui_head "OTHER"
-    ui_item "Use another image…" other "Type the full path where your image is stored (e.g. ~/Pictures/wallpaper.png). Desktop wallpaper + login background." "" ""
-    ui_item "Restore the original wallpaper + login screen" restore "Puts back the greeter config backup and your previous desktop wallpaper." "" ""
+    ui_item "Use another image…" other "Type the full path where your image is stored (e.g. ~/Pictures/wallpaper.png), then choose where it goes." "" ""
+    ui_item "Restore the originals…" restore "Put back your previous desktop wallpaper, the original login screen, or both." "" ""
     ui_item "Back" back "" "" ""
     UI_HINT="↑↓ move · enter apply · esc back"; UI_START="$start"
     ui_run
@@ -5293,9 +5376,9 @@ wallpaper_menu_ui() {
     start="$UI_PICK"; clear 2>/dev/null || true
     v="${UI_VAL[$UI_PICK]}"
     case "$v" in
-      img:*) wp_confirm_apply "${v#img:}" ;;
-      other) wp_ask_path && wp_confirm_apply "$WP_ANS" ;;
-      restore) wp_restore; pauseenter ;;
+      img:*) wp_target_apply "${v#img:}" ;;
+      other) wp_ask_path && wp_target_apply "$WP_ANS" ;;
+      restore) wp_target_apply "" ;;
       back) return 0 ;;
     esac
   done
@@ -5316,10 +5399,31 @@ wp_ask_path() {
   done
 }
 
-wp_confirm_apply() {
-  local a
-  read -rp "$(echo -e "${CYAN}?${NC} Use $(basename "$1") as the desktop wallpaper AND login background? [Y/n]: ")" a
-  [[ "$a" =~ ^[Nn]$ ]] || cmd_wallpaper "$1"
+wp_target_menu() {  # $1 = image path, or empty for restore; sets WP_ANS=both|desktop|login, returns 1 on back
+  local img="$1" verb="Set" de gr
+  [ -n "$img" ] || verb="Restore"
+  de="$(wp_desktop 2>/dev/null || true)"; de="${de:-no desktop found}"
+  gr="$(wp_greeter)"; case "$gr" in gtk) gr="LightDM GTK greeter" ;; slick) gr="LightDM Slick greeter" ;; gdm) gr="GDM — not changed" ;; *) gr="none found" ;; esac
+  ui_reset
+  UI_HDRFN=ui_header_main
+  if [ -n "$img" ]; then UI_TITLE="Where should $(basename "$img") go?"; else UI_TITLE="What should be restored?"; fi
+  ui_head "APPLY TO"
+  ui_item "Desktop wallpaper + login screen" both "$verb both: the desktop wallpaper ($de) and the login + lock screen background ($gr)." "" ""
+  ui_item "Desktop wallpaper only" desktop "$verb only the desktop wallpaper ($de). The login screen stays as it is." "" ""
+  ui_item "Login + lock screen only" login "$verb only the background behind the login and lock screen ($gr; on Kali the lock screen is the same LightDM screen). Your desktop stays as it is." "" ""
+  ui_item "Back" back "" "" ""
+  UI_HINT="↑↓ move · enter choose · esc back"; UI_START=""
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  WP_ANS="${UI_VAL[$UI_PICK]}"
+  [ "$WP_ANS" != back ]
+}
+wp_target_apply() {  # $1 = image (empty = restore)
+  local img="$1" flag=""
+  wp_target_menu "$img" || return 0
+  clear 2>/dev/null || true
+  case "$WP_ANS" in desktop) flag=--desktop-only ;; login) flag=--login-only ;; esac
+  if [ -n "$img" ]; then cmd_wallpaper "$img" ${flag:+"$flag"}; else cmd_wallpaper restore ${flag:+"$flag"}; fi
   pauseenter
 }
 
@@ -7403,6 +7507,7 @@ main_menu_ui() {
     ui_head "SYSTEM & MORE"
     ui_item "System & maintenance" maint "Fix missing, VM guest tools / hardware, apt maintenance, mirror speedtest, Docker/Podman, identity, root login, timezone, keyboard." "" ""
     ui_item "Shell — prompt style, colors, extras" shell "Pick a prompt style and color theme with a live preview (Classic, Exegol, Pentest HUD, Minimal, Powerline, Starship), plus extras. Autosuggestions, fzf and history always. Backs up ~/.zshrc first." "$(shell_conf_load; echo "$PROMPT_STYLE")" "$DIM"
+    ui_item "Terminal background" terminal "QTerminal's background: a solid dark tint matching your shell theme, pure black, or Kali's see-through default — and how see-through it is." "$(c="$(qterm_ini_get colorScheme 2>/dev/null)"; echo "${c#RedForge-}")" "$DIM"
     ui_item "Wallpaper + login background" wallpaper "Set an image (Sith-Darkside-Hacker ships with RedForge, or any of yours) as the desktop wallpaper and the login screen background. Restore puts the originals back." "" ""
     ui_item "Preview all styles and themes" styles "Every prompt style, every color theme and the Starship presets, each with a typed command in its colors. Changes nothing — then pick one with 'Shell'." "" ""
     ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
@@ -7437,6 +7542,7 @@ main_menu_ui() {
       uninstall) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
       shell)     cmd_shell; SCAN_DIRTY=1; pauseenter ;;
       styles)    shell_styles_menu ;;
+      terminal)  term_menu_ui ;;
       wallpaper) wallpaper_menu_ui ;;
       restore)   cmd_shell_restore; pauseenter ;;
       doctor)    cmd_doctor; pauseenter ;;
@@ -8240,6 +8346,7 @@ case "${1:-}" in
   mirror)         banner; sys_mirror_speedtest ;;
   enable-root)    banner; sys_enable_root_login ;;
   identity|id-setup) banner; shift; cmd_identity "$@" ;;
+  terminal|term) banner; shift; cmd_terminal "$@" ;;
   wallpaper|background) banner; shift; cmd_wallpaper "$@" ;;
   container|containers|engine) banner; sys_install_container_engine "${2:-}" ;;
   maintenance|apt)

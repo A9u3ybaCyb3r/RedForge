@@ -2697,8 +2697,15 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   `background = <image>` and `user-background = false` /
   `draw-user-backgrounds = false`, replacing commented lines, keeping every
   other setting, with a first-run backup `<file>.redforge.bak`. `restore`
-  reverts both. Container e2e: a real apply under `dbus-run-session` with
-  xfconfd and a Kali-style greeter file, then restore.
+  reverts both. Either half alone: `--desktop-only` / `--login-only` for
+  apply and for `restore` (`wp_restore both|desktop|login`; flags may come
+  before or after `restore`). In the menu, picking an image (or Restore)
+  opens `wp_target_menu` — "Desktop wallpaper + login screen", "Desktop
+  wallpaper only", "Login + lock screen only" — and `wp_target_apply` runs
+  `cmd_wallpaper` with the matching flag (this replaced the old [Y/n]
+  confirmation). Container e2e: a real apply under `dbus-run-session` with
+  xfconfd and a Kali-style greeter file, then restore, then each half alone
+  (apply + restore) checking the other half is untouched.
   `newvm` asks "Also set the RedForge wallpaper … [Y/n]" right after
   Proceed (only when an image ships and the run is interactive, not
   `--yes`/dry-run) and runs `cmd_wallpaper` after the installs and before the
@@ -2709,6 +2716,26 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   `ci/helpers/newvm-wallpaper-question.sh` runs the real `sys_new_vm_setup`
   under `script` with the installs stubbed (yes, no, failure); the UI test
   drives the path prompt.
+  **Terminal background** (`terminal [theme|black|kali|<theme>]
+  [--transparency 0-100]`, menu SYSTEM & MORE): generalises the old
+  matrix-only QTerminal scheme. `TERM_BG`/`TERM_FG` hold a background and
+  text color per prompt theme plus `black`; `qterm_scheme_text` writes a
+  `RedForge-<Theme>` scheme (Opacity=1, one readable 16-color palette;
+  `RedForge-Matrix` is byte-identical to before). `term_set` edits
+  `colorScheme` + `TerminalTransparency` inside `[General]` of
+  `qterminal.ini` (`qterm_ini_set`, awk, adds missing keys inside the
+  section), backing it up first and remembering the first non-RedForge
+  values in `~/.config/redforge/terminal.prev` for `kali`. A running
+  QTerminal rewrites its settings on exit, so then a detached `setsid`
+  waiter (pid in `qterminal-pending.pid`, replaced by a newer choice) waits
+  for the last `qterminal` process to exit and writes the keys right after.
+  `shell_terminal_scheme` (after `shell`) re-tints automatically when a
+  RedForge background is in use, keeps matrix → pure black, otherwise
+  prints a hint. Menu: `term_menu_ui` (match theme / pure black / Kali
+  default / any theme's tint) → `term_pick_transparency` (0/10/20/35).
+  Tests: `ci/helpers/terminal-ini.sh` runs the real functions on a scratch
+  ini with a fake `qterminal` process (closed → written at once; open →
+  written right after it exits); cli dry-run tests; UI test.
   **Manual guides** (`docs/manual/`): every automated job written out as plain
   commands — `installation/01-new-vm-setup.md` (the `newvm` steps in order),
   `02-dev-toolchains.md`, `03-tools-by-category.md` (all 122 tools),

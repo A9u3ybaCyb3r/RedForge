@@ -255,6 +255,31 @@ def t_identity_menu(s):
     check("identity: Esc returns to the main menu", s.wait_for("TOOLS BY CATEGORY", 10), s.screen())
 
 
+def t_terminal_menu(s):
+    s.wait_for("SETUP")
+    check("terminal: reachable from the main menu", goto(s, "Terminal background"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("ANY THEME'S TINT", 10)
+    scr = s.screen()
+    check("terminal: offers theme match, pure black, Kali default and every theme",
+          ok and all(t in scr for t in ("Match my shell theme", "Pure black", "Kali default", "kali-red")), scr)
+    goto(s, "Pure black")
+    s.send("enter")
+    ok = s.wait_for("How see-through?", 10)
+    scr = s.screen()
+    check("terminal: asks how see-through (solid … very see-through)", ok and "Solid" in scr and "Very see-through" in scr, scr)
+    goto(s, "Slightly see-through")
+    s.send("enter")
+    ok = s.wait_text("Press Enter", 15)
+    out = ANSI.sub("", s.raw())[-1500:]
+    check("terminal: pure black at 10% (dry-run) — or a clear note without QTerminal",
+          ok and ("colorScheme=RedForge-Black, TerminalTransparency=10" in out or "QTerminal isn't installed" in out), out)
+    s.send("\r", settle=0.8)
+    check("terminal: back on the terminal screen afterwards", s.wait_for("ANY THEME'S TINT", 10), s.screen())
+    s.send("esc")
+    check("terminal: Esc returns to the main menu", s.wait_for("SYSTEM & MORE", 10), s.screen())
+
+
 def t_wallpaper_menu(s):
     s.wait_for("SETUP")
     check("wallpaper: reachable from the main menu", goto(s, "Wallpaper + login background"), s.cursor_line())
@@ -262,7 +287,7 @@ def t_wallpaper_menu(s):
     ok = s.wait_for("SHIPPED WITH REDFORGE", 10)
     scr = s.screen()
     check("wallpaper: lists the shipped image, another image and restore",
-          ok and "Sith Darkside Hacker" in scr and "Use another image" in scr and "Restore the original" in scr, scr)
+          ok and "Sith Darkside Hacker" in scr and "Use another image" in scr and "Restore the originals" in scr, scr)
     goto(s, "Use another image")
     s.send("enter")
     check("wallpaper: 'another image' asks for the path where it's stored", s.wait_text("Image path:", 10), ANSI.sub("", s.raw())[-800:])
@@ -273,10 +298,41 @@ def t_wallpaper_menu(s):
     img = os.path.join(s.home, "my wall.jpg")
     open(img, "wb").write(b"\xff\xd8\xff")
     s.send("'" + img + "'\r", settle=0.8)   # pasted with quotes, space in the name
-    check("wallpaper: a valid image path leads to the confirmation", s.wait_text("Use my wall.jpg as the desktop wallpaper AND login background", 5), ANSI.sub("", s.raw())[-800:])
-    s.send("n\r", settle=0.8)
-    s.send("\r", settle=0.8)   # Press Enter to continue
-    check("wallpaper: answering no returns to the wallpaper screen", s.wait_for("SHIPPED WITH REDFORGE", 10), s.screen())
+    ok = s.wait_for("Where should my wall.jpg go?", 10)
+    scr = s.screen()
+    check("wallpaper: a valid image path asks where it goes (both / desktop / login)",
+          ok and all(t in scr for t in ("Desktop wallpaper + login screen", "Desktop wallpaper only", "Login + lock screen only")), scr)
+    s.send("esc")
+    check("wallpaper: Esc on the target screen returns to the wallpaper screen", s.wait_for("SHIPPED WITH REDFORGE", 10), s.screen())
+    # shipped image → desktop only (dry-run): no login-screen change
+    goto(s, "Sith Darkside Hacker")
+    s.send("enter")
+    s.wait_for("Where should Sith-Darkside-Hacker.png go?", 10)
+    check("wallpaper: 'Desktop wallpaper only' reachable", goto(s, "Desktop wallpaper only"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_text("Press Enter", 15)
+    out = ANSI.sub("", s.raw())[-1500:]
+    check("wallpaper: desktop only leaves the login screen alone", ok and "━━ Desktop wallpaper ━" in out and "greeter.conf and set" not in out, out)
+    s.send("\r", settle=0.8)
+    s.wait_for("SHIPPED WITH REDFORGE", 10)
+    # login only
+    goto(s, "Sith Darkside Hacker")
+    s.send("enter")
+    s.wait_for("Where should Sith-Darkside-Hacker.png go?", 10)
+    goto(s, "Login + lock screen only")
+    s.send("enter")
+    ok = s.wait_text("Press Enter", 15)
+    out = ANSI.sub("", s.raw())[-1500:]
+    check("wallpaper: login only leaves the desktop alone", ok and "Login + lock screen background" in out and "XFCE backdrop" not in out and "gsettings" not in out, out)
+    s.send("\r", settle=0.8)
+    s.wait_for("SHIPPED WITH REDFORGE", 10)
+    # restore asks what to restore
+    goto(s, "Restore the originals")
+    s.send("enter")
+    ok = s.wait_for("What should be restored?", 10)
+    check("wallpaper: restore asks what to restore", ok and "Desktop wallpaper only" in s.screen(), s.screen())
+    s.send("esc")
+    check("wallpaper: Esc on restore returns to the wallpaper screen", s.wait_for("SHIPPED WITH REDFORGE", 10), s.screen())
     s.send("esc")
     check("wallpaper: Esc returns to the main menu", s.wait_for("SYSTEM & MORE", 10), s.screen())
 
@@ -451,7 +507,7 @@ def t_plain_flag_on_tty(s):
 if __name__ == "__main__":
     only = sys.argv[2] if len(sys.argv) > 2 else None
     for fn in (t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back,
-               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_identity_menu, t_wallpaper_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
+               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_identity_menu, t_terminal_menu, t_wallpaper_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
                t_shell_styles_preview_entry,
                t_quit_restores_terminal,
                t_ctrl_c_restores_terminal):
