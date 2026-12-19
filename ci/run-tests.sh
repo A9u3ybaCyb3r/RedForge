@@ -41,9 +41,22 @@ static_tests() {
   rm -f /tmp/rf-syntax.$$
   for f in ci/*.sh; do bash -n "$f" && ok "bash -n $f" || nok "bash -n $f"; done
   if command -v shellcheck >/dev/null 2>&1; then
-    OUT="$(shellcheck -f gcc -S warning "$RF" ci/*.sh 2>&1)"
+    OUT="$(shellcheck -f gcc -S warning "$RF" ci/*.sh ci/helpers/*.sh 2>&1)"
     if [ -z "$OUT" ]; then ok "shellcheck: no warnings"; else nok "shellcheck: warnings found" "$OUT" 25; fi
   else skip "shellcheck not installed"; fi
+  if command -v python3 >/dev/null 2>&1 && [ -d "$(dirname "$RF")/docs/manual" ]; then
+    OUT="$(python3 -I - "$(dirname "$RF")"/docs/manual/*/*.md <<'PYEOF'
+import re, subprocess, sys
+for f in sys.argv[1:]:
+    for m in re.finditer(r"```bash\n(.*?)```", open(f).read(), re.S):
+        r = subprocess.run(["bash", "-n"], input=m.group(1), text=True, capture_output=True)
+        if r.returncode: print(f, r.stderr.strip())
+PYEOF
+)"
+    [ -z "$OUT" ] && ok "manual guides: every bash block parses" || nok "manual guides: bash syntax errors" "$OUT"
+    OUT="$(grep -rn -i 'pentestkit' "$(dirname "$RF")"/*.md "$(dirname "$RF")"/docs 2>/dev/null)"
+    [ -z "$OUT" ] && ok "docs: no 'pentestkit' left" || nok "docs still mention pentestkit" "$OUT"
+  fi
   OUT="$(bash ci/pins-lint.sh 2>&1)"; [ $? -eq 0 ] && ok "pins-lint ($OUT)" || nok "pins-lint" "$OUT"
   OUT="$(python3 -I ci/catalog_check.py 2>&1)"; [ $? -eq 0 ] && ok "$OUT" || nok "catalog consistency" "$OUT" 30
   # the catalog check must be able to fail, or it proves nothing
@@ -197,6 +210,34 @@ PY
   OUT="$(rf shell --style bogus)"; assert_has "shell rejects an unknown style" 'Unknown style'
   OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
   OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
+
+  section "wallpaper + login background"
+  OUT="$(rf --dry-run wallpaper)"
+  assert_lacks "wallpaper dry-run has no runtime errors" "$BAD_PATTERN"
+  assert_has   "wallpaper defaults to the image shipped in assets/wallpapers" 'Image +Sith-Darkside-Hacker\.png'
+  assert_has   "wallpaper dry-run would install the image system-wide" 'would copy Sith-Darkside-Hacker\.png to /usr/share/backgrounds/redforge/'
+  [ ! -e "$T/.config/redforge/wallpaper.prev" ] && ok "wallpaper dry-run saved no previous-wallpaper file" || nok "wallpaper dry-run wrote state"
+  OUT="$(rf wallpaper /etc/passwd)";  assert_has "wallpaper rejects a file that isn't an image" "isn't a readable"
+  OUT="$(rf wallpaper --bogus)";      assert_has "wallpaper rejects an unknown option" 'Usage: .*wallpaper'
+  OUT="$(rf --dry-run wallpaper restore)"
+  if ls /etc/lightdm/*greeter.conf.redforge.bak >/dev/null 2>&1; then   # this machine has a wallpaper applied
+    assert_has "wallpaper restore (dry-run) would put the login config back" 'Restoring .*greeter.conf'
+  else
+    assert_has "wallpaper restore with nothing changed says so" 'Nothing to restore'
+  fi
+  OUT="$(rf --dry-run newvm)"; assert_has "newvm dry-run includes the wallpaper step" 'Wallpaper \+ login background'
+  if command -v script >/dev/null 2>&1; then
+    local nvq; nvq="$(dirname "$RF")/ci/helpers/newvm-wallpaper-question.sh"
+    OUT="$(printf 'y\n\ny\n' | script -qec "bash '$nvq' '$RF'" /dev/null 2>&1 | tr -d '\r')"
+    assert_has   "newvm asks about the wallpaper up front" 'Also set the RedForge wallpaper .* \[Y/n\]'
+    assert_has   "newvm: yes → the wallpaper step runs after the installs" 'STEP wallpaper .*Sith-Darkside-Hacker\.png'
+    assert_has   "newvm: a failed wallpaper step doesn't stop the setup" 'Wallpaper step didn.t finish'
+    assert_has   "newvm: setup still completes after it" 'New VM Setup complete'
+    OUT="$(printf 'y\nn\ny\n' | script -qec "bash '$nvq' '$RF'" /dev/null 2>&1 | tr -d '\r')"
+    assert_lacks "newvm: no → the wallpaper step is skipped" 'STEP wallpaper'
+    assert_has   "newvm: no → says how to set it later and continues" 'Wallpaper skipped'
+    assert_has   "newvm: no → the rest still runs" 'STEP fix-missing'
+  else skip "script (util-linux) not installed"; fi
   rm -f "$T/.zshrc"
   OUT="$(rf --dry-run shell --style hud --theme blue-team --extras none)"
   assert_has "dry-run shell describes the chosen style" "would write prompt style 'hud' in theme 'blue-team'"

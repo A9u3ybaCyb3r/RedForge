@@ -1,7 +1,5 @@
 # RedForge
 
-*(formerly `pentestkit` — the script is now `./redforge`)*
-
 Interactive, categorized red team workstation installer for Kali Linux and
 Parrot Security. Wraps `apt`/`pipx`/`git clone` installs behind one
 menu-driven or scriptable CLI, with an install-state check for every tool so
@@ -9,6 +7,13 @@ nothing gets reinstalled by accident, a `--dry-run` mode to preview every
 command before it touches the system. It is a single pure-bash file —
 nothing extra to install to run it (the Python tools it installs bring their
 own python3, which Kali and Parrot ship by default).
+
+**Prefer to do it by hand?** [docs/manual/](docs/manual/README.md) has every step the script
+automates as plain commands: [New VM setup](docs/manual/installation/01-new-vm-setup.md),
+[dev toolchains](docs/manual/installation/02-dev-toolchains.md),
+[every tool](docs/manual/installation/03-tools-by-category.md),
+[wallpaper + login background](docs/manual/wallpaper/wallpaper-and-login-background.md) and
+[username + hostname](docs/manual/identity/username-and-hostname.md).
 
 Beyond tool installs it can also run the first-run setup for a fresh VM or
 physical machine (works on both Kali and Parrot), upgrade Kali/Parrot safely
@@ -79,7 +84,7 @@ what v3 added) for anyone extending it.
 ./redforge vm-tools                 # hypervisor guest tools for the detected VM
 ./redforge mirror                   # fastest Kali mirror speedtest + sources rewrite (on confirm)
 ./redforge container [docker|podman|both]   # install a container engine + compose
-./redforge identity [init|rename|cleanup|hostname [name]|status]   # new sudo user + hostname
+./redforge identity [init|rename|cleanup|username|hostname [name]|status]   # new sudo user + hostname
 ./redforge fix <item>               # signkey | timezone | keyboard | upgrade | headers | vm | brokenxfce | peas | vscode | grub
 ./redforge enable-root              # opt-in, gated root login (Kali)
 
@@ -258,7 +263,12 @@ recursively deleted `impacket*` directories and installed Impacket 0.9.19 on
 Python 2 — unavailable on current Kali/Parrot. Use the two side-by-side
 Impacket builds instead, and `impacket repair` if the distro package breaks.
 
-### Identity — new sudo user + hostname (`identity`, menu `I`)
+### Identity — new sudo user + hostname (`identity`)
+
+In the menu: **SETUP → Identity — your username + hostname** (the right
+column shows where you are: `default user`, `stage 2 of 3`, `stage 3 of 3` or
+`✓ <you>`). The screen shows your user, hostname and the next step, with a
+guided entry, **Change hostname only**, and the three stages.
 
 Linux can't rename the account you're logged in as, so it runs in three
 stages (the guided option picks the right one for whoever is logged in):
@@ -277,7 +287,43 @@ so run `./redforge shell` first and your new user already has the prompt you
 picked. Before renaming it warns about auto-login settings and sudoers rules
 that still name the old user.
 
+**Change username** (`identity username`) is the same three stages without
+the hostname question: the hostname stays as it is.
+
 `identity hostname <name>` changes only the hostname. Snapshot the VM first.
+
+### Wallpaper + login background (`wallpaper`)
+
+Menu: **SYSTEM & MORE → Wallpaper + login background**. Pick an image that
+ships with RedForge (`assets/wallpapers/`, currently
+`Sith-Darkside-Hacker.png`) or type the path of your own, and it becomes
+both the desktop wallpaper and the login-screen background.
+
+```bash
+./redforge wallpaper                          # the shipped image, desktop + login
+./redforge wallpaper ~/Pictures/other.jpg     # any .png/.jpg/.webp/.svg
+./redforge wallpaper --desktop-only           # or --login-only
+./redforge wallpaper restore                  # put the originals back
+```
+
+- The image is copied to `/usr/share/backgrounds/redforge/` (the login
+  screen runs as the `lightdm` user and can't read your home).
+- Desktop: XFCE (Kali) via `xfconf-query`, every monitor/workspace, zoomed
+  to fill; MATE (Parrot) and GNOME via `gsettings`; KDE via
+  `plasma-apply-wallpaperimage`. Run it from your desktop session.
+- Login: LightDM GTK greeter (`/etc/lightdm/lightdm-gtk-greeter.conf`) or
+  Slick greeter — `background = <image>` and the per-user background turned
+  off, other settings untouched, original saved as `<file>.redforge.bak`.
+  GDM isn't changed (its background is part of the GNOME Shell theme).
+- `restore` puts the greeter backup and your previous wallpaper back.
+- **New VM setup** asks once, up front, whether to set the shipped wallpaper
+  (`[Y/n]`); it's applied at the end. Answer no and everything else still
+  runs; if the step fails, the setup still finishes. Unattended runs
+  (`--yes`, no terminal) skip it.
+- **Your own image** is a standalone option only (not in New VM setup):
+  menu **Use another image…** asks for the full path where it's stored
+  (Tab completes, quotes from a paste are fine, folders and missing files are
+  refused), or pass it on the command line: `./redforge wallpaper <path>`.
 
 ### Impacket — two versions side by side
 
@@ -352,14 +398,16 @@ failed, a VPN up and a target set:
    With Starship this screen lists the RedForge themes first, then Starship's
    own presets.
 
-   **Typing colors (Exegol-style highlighting).** Each theme also sets
-   zsh-syntax-highlighting and the autosuggestion "shadow": a known command,
-   alias or builtin is highlighted as you type; `sudo`/`nice`-style
-   precommands are underlined; the command after `|`, `&&` or `;` is
-   highlighted like the first; flags, paths that exist (underlined) and
-   quoted strings each get their own color; an unknown command turns **red**
-   (red is used only for errors — a test enforces that no theme colors
-   commands, flags or separators red); the suggestion from your history
+   **Typing colors (Kali's style).** Each theme also sets
+   zsh-syntax-highlighting and the autosuggestion "shadow", following Kali's
+   own pattern: a known command and its flags in one color, paths that exist
+   in **bold**, quoted text yellow, `|` `&&` `;` `>` in a second color, and
+   `sudo`/`nice`-style precommands underlined. `kali-red`, `red-team` and
+   `blood` use Kali's exact colors (green commands, yellow strings, blue
+   separators); the other themes use their own palette (matrix bright green,
+   blue-team cyan, dracula green, …). An unknown command turns **red** — red
+   is used only for errors, and a test enforces that no theme colors
+   commands, flags or separators red. The suggestion from your history
    appears dimmed after the cursor (→ or End accepts it). Flags are colored
    by shape (`-x`, `--xyz`), not checked against the tool. The previews show
    a typed command in these colors.
@@ -378,6 +426,7 @@ screen goes back one step.
 ```bash
 ./redforge shell                       # the picker
 ./redforge shell styles                # every style and theme, rendered, nothing changed
+                                       # (menu: SYSTEM & MORE → Preview all styles and themes)
 ./redforge shell --style hud --theme tokyo-night --extras helpers,zoxide
 ./redforge shell --style starship --theme matrix      # Starship in a RedForge theme
 ./redforge shell --style starship --preset gruvbox-rainbow
@@ -388,7 +437,7 @@ The choice is saved to `~/.config/redforge/shell.conf`, so re-running starts
 on what you have. Everything written to `~/.zshrc` sits between
 `# redforge-<name>-start` / `-end` markers (`history-tuning`, `prompt`,
 `extras`) and is replaced — never stacked — on every run. Blocks written by
-older versions of the script (`# pimpmypentest-…` / `# pentestkit-…`, and the
+older versions of the script (their older marker names, and the
 earlier `redforge-exegol-prompt`) are found and replaced too. After writing,
 the file is checked with `zsh -n`; if it doesn't parse, the backup is put back.
 

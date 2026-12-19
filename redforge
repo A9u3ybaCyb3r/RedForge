@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────
-# RedForge (formerly pentestkit) — red team workstation installer for Kali/Parrot
+# RedForge — red team workstation installer for Kali/Parrot
 #
 # Usage: ./redforge [--dry-run] [--no-color]
 #        ./redforge version | doctor | search <term>
@@ -17,7 +17,7 @@
 set -uo pipefail
 ORIG_ARGS=("$@")
 
-VERSION="3.3.2"
+VERSION="3.4.0"
 # Display name — change this one line to rename the tool in every
 # screen. Command examples follow the actual file name you run.
 APP_NAME="RedForge"
@@ -50,12 +50,12 @@ done
 export PATH; unset _d
 
 # ── Colors ──────────────────────────────────────────────────────
-GREEN=$'\033[38;5;78m'      # Blue Steel palette: bright, readable tones
-YELLOW=$'\033[1;38;5;221m'
-RED=$'\033[38;5;203m'
-CYAN=$'\033[38;5;75m'       # steel blue (accent / prompts)
-BRAND=$'\033[38;5;75m'      # logo / headings
-DIM=$'\033[38;5;153m'       # pale ice blue — secondary text, never grey
+GREEN=$'\033[38;5;78m'      # Forge palette: crimson brand, ember accents, warm secondary text
+YELLOW=$'\033[1;38;5;221m'  # warnings
+RED=$'\033[38;5;203m'       # errors (coral — always paired with ✘)
+CYAN=$'\033[38;5;208m'      # ember orange (accent / prompts / section headings)
+BRAND=$'\033[38;5;196m'     # forge red — logo, selected row
+DIM=$'\033[38;5;223m'       # pale ember — secondary text, never grey
 NC=$'\033[0m'
 
 # Only emit ANSI color/formatting when stdout is a terminal. Piped or
@@ -315,9 +315,38 @@ container_summary() {
 }
 
 banner() { banner_plain; }
+
+# Big block-letter logo: RED in crimson, FORGE in fire tones (hot at the top, cooling down).
+# Needs 70 columns; callers fall back to the one-line title on narrower terminals.
+RF_LOGO_RED=(
+'██████╗ ███████╗██████╗ '
+'██╔══██╗██╔════╝██╔══██╗'
+'██████╔╝█████╗  ██║  ██║'
+'██╔══██╗██╔══╝  ██║  ██║'
+'██║  ██║███████╗██████╔╝'
+'╚═╝  ╚═╝╚══════╝╚═════╝ ')
+RF_LOGO_FORGE=(
+'███████╗ ██████╗ ██████╗  ██████╗ ███████╗'
+'██╔════╝██╔═══██╗██╔══██╗██╔════╝ ██╔════╝'
+'█████╗  ██║   ██║██████╔╝██║  ███╗█████╗  '
+'██╔══╝  ██║   ██║██╔══██╗██║   ██║██╔══╝  '
+'██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗'
+'╚═╝      ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝')
+rf_logo_fits() { [ "$(tput cols 2>/dev/null || echo 80)" -ge 70 ] && [ -n "$NC" ]; }
+rf_logo() {
+  local i r=(196 196 160 160 124 88) f=(226 220 214 208 202 166)
+  for i in 0 1 2 3 4 5; do
+    printf '  \033[1;38;5;%sm%s\033[38;5;%sm%s\033[0m\n' "${r[$i]}" "${RF_LOGO_RED[$i]}" "${f[$i]}" "${RF_LOGO_FORGE[$i]}"
+  done
+}
 banner_plain() {
-  echo -e "
-${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}"
+  echo
+  if rf_logo_fits; then
+    rf_logo
+    echo -e "  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}"
+  else
+    echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}"
+  fi
   echo -e "${DIM}  ──────────────────────────────────────────────────${NC}"
   if [ "$DISTRO_SUPPORTED" = true ]; then
     echo -e "  ${GREEN}✔${NC} $(distro_label) ${DIM}· $(virt_label)${NC}"
@@ -1823,12 +1852,14 @@ install_disable_power_mgmt() {
     fi
     _ask_yn "Disable power management / screen lock on this physical machine?" n || { skipn "power-management changes (bare metal — left at the safe default)"; return 0; }
   fi
-  local detect_xfce detect_gnome detect_mate detected_env=""
+  local detect_xfce=0 detect_gnome=0 detect_mate=0 detected_env=""
+  command -v ps >/dev/null 2>&1 && {
   detect_xfce=$(ps -e | grep -c -E '^.* xfce4-session$' || true)
   detect_gnome=$(ps -e | grep -c -E '^.* gnome-session-*' || true)
   # MATE is Parrot Security's default desktop, so detecting it is what
   # makes this tool actually do something on a stock Parrot install.
   detect_mate=$(ps -e | grep -c -E '^.* mate-session$' || true)
+  }
   [ "$detect_gnome" -ne 0 ] && detected_env="GNOME"
   [ "$detect_xfce" -ne 0 ] && detected_env="XFCE"
   [ "$detect_mate" -ne 0 ] && detected_env="MATE"
@@ -2689,17 +2720,19 @@ shell_conf_save() {
 # prompt_hl_styles <theme>  → lines "style-key=value"; key "ghost" is the autosuggestion color.
 prompt_hl_styles() {
   local c; read -r -a c <<<"${PROMPT_THEME_COLORS[${1:-kali-red}]:-${PROMPT_THEME_COLORS[kali-red]}}"
-  local cmd="fg=${c[1]},bold" opt="fg=${c[2]}" path="fg=${c[3]},underline" str="fg=${c[4]}" sep="fg=${c[0]},bold" ghost="fg=244"
+  # Kali's own typing style for every theme: the command and its flags in one color, existing
+  # paths bold, quoted text yellow, | && ; > in a second color. red-team, blood and kali-red use
+  # Kali's exact colors; the other themes use their own palette. Red only ever means "error".
+  local cmd="fg=${c[1]}" path="bold" str="fg=${c[4]}" sep="fg=${c[0]},bold" ghost="fg=244"
   case "$1" in
-    matrix)  cmd="fg=231,bold"; opt="fg=121"; path="fg=194,underline"; str="fg=229"; sep="fg=226,bold"; ghost="fg=65" ;;
-    ghost)   cmd="fg=231,bold"; opt="fg=250"; path="fg=255,underline"; str="fg=252"; sep="fg=245,bold"; ghost="fg=246" ;;
-    # red means "error" while typing: themes with a red frame or host keep commands, flags and
-    # separators out of red (blue separators like Kali's own default, peach flags)
-    kali-red)    sep="fg=blue,bold" ;;
-    red-team)    opt="fg=223"; sep="fg=39,bold" ;;
-    blood)       opt="fg=223"; sep="fg=39,bold" ;;
-    purple-team) cmd="fg=45,bold"; opt="fg=141" ;;
+    kali-red|red-team|blood) cmd="fg=green"; str="fg=yellow"; sep="fg=blue,bold" ;;
+    matrix)      cmd="fg=46";  path="fg=194,bold"; str="fg=229"; sep="fg=226,bold"; ghost="fg=65" ;;
+    blue-team)   cmd="fg=45";  sep="fg=33,bold" ;;
+    purple-team) cmd="fg=45";  sep="fg=201,bold" ;;
+    cyberpunk)   str="fg=226" ;;
+    ghost)       cmd="fg=231"; str="fg=252"; sep="fg=245,bold"; ghost="fg=246" ;;
   esac
+  local opt="$cmd"
   local k
   for k in command alias builtin function hashed-command arg0 suffix-alias global-alias autodirectory; do echo "$k=$cmd"; done
   echo "precommand=${cmd},underline"
@@ -3346,7 +3379,7 @@ shell_picker() {
 cmd_shell_styles() {
   local s t p
   shell_conf_load
-  if ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; then
+  if [ -z "${RF_STYLES_NODEPS:-}" ] && { ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; }; then
     shell_preview_deps starship || true
     _RF_PREVIEW=()
   fi
@@ -3538,7 +3571,7 @@ cmd_shell_restore() {
   local i=1 f ts human
   for f in "${backups[@]}"; do
     ts="${f##*.bak.}"
-    # Backups may carry a plain-seconds timestamp (older pentestkit) or
+    # Backups may carry a plain-seconds timestamp (older versions) or
     # seconds+nanoseconds (current) — always take the first 10 digits
     # so date -d gets a seconds-since-epoch value either way.
     human="$(date -d "@${ts:0:10}" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown time")"
@@ -3639,7 +3672,9 @@ ${CYAN}SYSTEM & VM SETUP${NC}
   fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
-  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
+  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | status)
+  wallpaper [image|restore]   Desktop wallpaper + login background (default: the image in assets/wallpapers;
+                              --desktop-only / --login-only)
   container [docker|podman|both]  Install a container engine (Docker and/or Podman) + compose
   mirror                      Fastest-Kali-mirror speedtest, then rewrite sources.list (on confirm)
   enable-root                 Opt-in, gated root-login enable (interactive only)
@@ -3675,7 +3710,7 @@ EOF
 # Suggest the closest known command for a typo.
 suggest_command() {
   local bad="$1" c
-  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity container impacket enable-root maintenance doctor search version help; do
+  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity wallpaper container impacket enable-root maintenance doctor search version help; do
     if [[ "$c" == "$bad"* || "$bad" == "$c"* || "${c//-/}" == *"${bad//-/}"* ]]; then
       echo "$c"; return 0
     fi
@@ -4568,6 +4603,7 @@ sys_new_vm_setup() {
     echo -e "  ${DIM}signing key (Kali) → apt update → sources/grub/smb/binfmt/ssh fixes → dev packages${NC}"
     echo -e "  ${DIM}→ rockyou, go/pipx, nmap NSE fixes → docker/podman compose → chrome, ghidra, vscode,${NC}"
     echo -e "  ${DIM}  gowitness, netexec, remmina/xfreerdp3, masscan/naabu & other tools → your personal toolset → VM guest tools / bare-metal hardware setup → autoremove → fix-broken${NC}"
+    echo -e "  ${DIM}→ wallpaper + login background (you're asked next — say no to skip it)${NC}"
     if is_bare_metal; then
       echo -e "  ${YELLOW}Bare metal:${NC} ${DIM}changes are limited to packages, ~/Desktop/Tools, the docker group and (Kali) the apt sources, backed up.${NC}"
       echo -e "  ${DIM}Left alone unless you opt in: grub mitigations=off, sleep/lock settings, SMBv1, legacy SSH algorithms, /etc/fstab, NVIDIA driver.${NC}"
@@ -4575,6 +4611,18 @@ sys_new_vm_setup() {
     fi
     read -rp "$(echo -e "${CYAN}?${NC} Proceed? [y/N]: ")" c
     [[ "$c" =~ ^[Yy]$ ]] || { warn "Cancelled."; return 0; }
+  fi
+  # Wallpaper: asked now (so the long install can run unattended), applied at the end.
+  local wp_img="" w
+  wp_img="$(wp_shipped | head -1)"
+  if [ -n "$wp_img" ]; then
+    if [ "$DRY_RUN" = true ]; then :
+    elif [ -t 0 ] && [ "$ASSUME_YES" != true ]; then
+      read -rp "$(echo -e "${CYAN}?${NC} Also set the RedForge wallpaper ($(basename "${wp_img%.*}")) as your desktop + login background? [Y/n]: ")" w
+      [[ "$w" =~ ^[Nn]$ ]] && wp_img=""
+    else
+      wp_img=""   # unattended: leave the desktop alone (run ./redforge wallpaper later)
+    fi
   fi
   report_begin
   sys_fix_missing
@@ -4587,6 +4635,11 @@ sys_new_vm_setup() {
   if [ "$DRY_RUN" != true ] && [ -t 0 ] && [ "$ASSUME_YES" != true ] && is_kali; then
     read -rp "$(echo -e "${CYAN}?${NC} Also enable root login? (off by default) [y/N]: ")" r
     [[ "$r" =~ ^[Yy]$ ]] && sys_enable_root_login
+  fi
+  if [ -n "$wp_img" ]; then
+    cmd_wallpaper "$wp_img" || warn "Wallpaper step didn't finish — the rest of the setup is unaffected. Retry later: ./${APP_CMD} wallpaper"
+  else
+    note "Wallpaper skipped — set it any time: ./${APP_CMD} wallpaper (or SYSTEM & MORE → Wallpaper + login background)."
   fi
   local _rr=0
   run_report || _rr=1
@@ -4716,7 +4769,7 @@ ID_ANS=""
 # Parse the config as plain KEY="value" lines (never source it), and only
 # accept values that pass the same validation the prompts use.
 id_load_conf() {
-  ID_HOSTNAME=""; ID_NEW_USER=""; ID_TEMP_ADMIN=""
+  ID_HOSTNAME=""; ID_NEW_USER=""; ID_TEMP_ADMIN=""; ID_OLD_USER=""
   local conf="$ID_CONF"
   [ -r "$conf" ] || return 0
   local k v
@@ -4726,12 +4779,13 @@ id_load_conf() {
       RF_HOSTNAME)   id_valid_host "$v" && ID_HOSTNAME="$v" ;;
       RF_NEW_USER)   id_valid_user "$v" && ID_NEW_USER="$v" ;;
       RF_TEMP_ADMIN) id_valid_user "$v" && ID_TEMP_ADMIN="$v" ;;
+      RF_OLD_USER)   id_valid_user "$v" && ID_OLD_USER="$v" ;;
     esac
   done < "$conf"
 }
 id_save_conf() {
   [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would save choices to $ID_CONF"; return 0; }
-  printf 'RF_HOSTNAME="%s"\nRF_NEW_USER="%s"\nRF_TEMP_ADMIN="%s"\n' "$1" "$2" "$3" | sudo tee "$ID_CONF" >/dev/null
+  printf 'RF_HOSTNAME="%s"\nRF_NEW_USER="%s"\nRF_TEMP_ADMIN="%s"\nRF_OLD_USER="%s"\n' "$1" "$2" "$3" "${4:-}" | sudo tee "$ID_CONF" >/dev/null
   sudo chmod 644 "$ID_CONF"
 }
 
@@ -4807,11 +4861,16 @@ cmd_identity_hostname() {
 id_stage1_init() {
   ensure_sudo
   is_bare_metal && warn "Bare metal: there's no VM snapshot to roll back to — make sure you have a backup (or a Timeshift snapshot) before changing accounts."
-  step "Stage 1/3 — set hostname and create a temporary admin account."
+  local nh nu ta tp="" only="${1:-}"
+  if [ "$only" = user-only ]; then
+    step "Stage 1/3 — create a temporary admin account (hostname stays '$(hostname)')."
+  else
+    step "Stage 1/3 — set hostname and create a temporary admin account."
+  fi
   step "You'll log in as that temp admin next, to rename the default user safely."
   echo ""
-  local nh nu ta tp=""
-  id_ask_hostname || return 1;                        nh="$ID_ANS"
+  if [ "$only" = user-only ]; then nh="$(hostname)"
+  else id_ask_hostname || return 1; nh="$ID_ANS"; fi
   id_ask_user "Your new username" || return 1;        nu="$ID_ANS"
   id_ask_user "Temp admin account name" temp_admin || return 1; ta="$ID_ANS"
   [ "$ta" != "$nu" ] || { error "Temp admin name can't be the same as your new username."; return 1; }
@@ -4822,7 +4881,9 @@ id_stage1_init() {
     id_ask_password "Password for ${ta}" || return 1; tp="$ID_ANS"
   fi
   echo ""
-  id_set_hostname "$nh" || { error "Stopping before creating any account — fix the hostname problem above, then re-run identity init."; return 1; }
+  if [ "$only" != user-only ]; then
+    id_set_hostname "$nh" || { error "Stopping before creating any account — fix the hostname problem above, then re-run identity init."; return 1; }
+  fi
   if ! id "$ta" &>/dev/null; then
     if [ "$DRY_RUN" = true ]; then
       echo -e "${DIM}[dry-run]${NC} would create '$ta' (home, bash, group sudo) and set its password"
@@ -4831,15 +4892,19 @@ id_stage1_init() {
       printf '%s:%s\n' "$ta" "$tp" | sudo chpasswd && info "Password set for '${ta}'."
     fi
   fi
-  id_save_conf "$nh" "$nu" "$ta"
+  id_save_conf "$nh" "$nu" "$ta" "$(whoami)"
   echo ""
   info "Done. Log out, log back in as '${ta}', then run:  ./${APP_CMD} identity rename"
 }
 
+# Change only the username: the same 3 stages as the full identity flow, minus the hostname question.
+id_change_username() { id_stage1_init user-only; }
+
 id_stage2_rename() {
   id_load_conf
   local old="" nu="$ID_NEW_USER" ta="${ID_TEMP_ADMIN:-temp_admin}"
-  if id kali &>/dev/null; then old=kali
+  if [ -n "$ID_OLD_USER" ] && [ "$ID_OLD_USER" != "$nu" ] && id "$ID_OLD_USER" &>/dev/null; then old="$ID_OLD_USER"
+  elif id kali &>/dev/null; then old=kali
   elif id parrot &>/dev/null; then old=parrot
   else
     warn "Neither 'kali' nor 'parrot' exists."
@@ -4923,6 +4988,8 @@ id_next_stage() {
     echo 'done'; return
   fi
   if [ -n "$ID_TEMP_ADMIN" ] && [ "$me" = "$ID_TEMP_ADMIN" ]; then echo rename; return; fi
+  if [ -n "$ID_OLD_USER" ] && [ "$me" = "$ID_OLD_USER" ] && [ -n "$ID_TEMP_ADMIN" ] && id "$ID_TEMP_ADMIN" &>/dev/null \
+     && ! id "${ID_NEW_USER:-_}" &>/dev/null; then echo login; return; fi
   if [ "$me" = kali ] || [ "$me" = parrot ]; then echo init; return; fi
   if id kali &>/dev/null || id parrot &>/dev/null; then echo init; else echo 'done'; fi
 }
@@ -4931,6 +4998,7 @@ id_next_stage_label() {
     init)    echo "init    — set hostname + create temp admin  (./${APP_CMD} identity init)" ;;
     rename)  echo "rename  — rename the default user           (./${APP_CMD} identity rename)" ;;
     cleanup) echo "cleanup — remove temp admin, set password   (./${APP_CMD} identity cleanup)" ;;
+    login)   echo "log in as '${ID_TEMP_ADMIN}' to rename '${ID_OLD_USER}' → '${ID_NEW_USER}'" ;;
     *)       echo "nothing — already on a custom user" ;;
   esac
 }
@@ -4942,13 +5010,68 @@ cmd_identity() {
     rename|rename-user) id_stage2_rename ;;
     cleanup)         id_stage3_cleanup ;;
     hostname)        cmd_identity_hostname "${2:-}" ;;
+    username|user)   id_change_username ;;
     status)          cmd_identity_status ;;
     "")              identity_menu ;;
-    *)               error "Usage: ./${APP_CMD} identity [init|rename|cleanup|hostname [name]|status]"; return 1 ;;
+    *)               error "Usage: ./${APP_CMD} identity [init|rename|cleanup|username|hostname [name]|status]"; return 1 ;;
   esac
 }
 
 identity_menu() {
+  local start="" nxt
+  ui_interactive || { identity_menu_plain; return; }
+  while true; do
+    id_load_conf; nxt="$(id_next_stage)"
+    ui_reset
+    UI_HDRFN=ui_header_identity; UI_TITLE="Identity — your username + hostname"
+    ui_head "GUIDED"
+    case "$nxt" in
+      init)    ui_item "Start: choose your username + hostname" next "Stage 1/3: sets the hostname now and creates a temporary admin. Then log in as that admin and come back here to rename '$(id kali &>/dev/null && echo kali || echo parrot)' to your name (UID, groups, files and home are kept)." "next step" "$YELLOW" ;;
+      rename)  ui_item "Continue: rename the default user" next "Stage 2/3: renames the default account to '${ID_NEW_USER:-your name}' and moves its home. Run it from the temp admin." "next step" "$YELLOW" ;;
+      cleanup) ui_item "Finish: remove temp admin + set password" next "Stage 3/3: deletes the temporary admin and lets you set your final password." "next step" "$YELLOW" ;;
+      login)   ui_item "Waiting: log in as '${ID_TEMP_ADMIN}'" next "Your rename '${ID_OLD_USER}' → '${ID_NEW_USER}' is planned. Log out, log in as '${ID_TEMP_ADMIN}', open RedForge → Identity → Continue: rename." "log out first" "$YELLOW" ;;
+      *)       ui_item "Rename / set up identity" next "Nothing left to do — you're on your own user. Use 'Change username' or 'Change hostname only' below." "done" "$GREEN" ;;
+    esac
+    ui_item "Change username" user "Same 3 stages as above, without the hostname: create a temp admin → log in as it and rename kali/parrot to your name → log in as you and remove the admin. UID, groups, files and home kept." "$(whoami)" "$DIM"
+    ui_item "Change hostname only" host "Set a new hostname now (updates /etc/hostname and /etc/hosts). No account changes." "$(hostname)" "$DIM"
+    ui_head "STAGES (manual)"
+    ui_item "Stage 1: init — hostname + temp admin" s1 "Asks for the hostname, your new username and a temp admin name/password. Run it as kali/parrot." "" ""
+    ui_item "Stage 2: rename — default user → your name" s2 "Renames kali/parrot to your username (usermod -l / -m -d, groupmod -n). Run it as the temp admin." "" ""
+    ui_item "Stage 3: cleanup — remove temp admin" s3 "Deletes the temp admin and sets your password. Run it as your new user." "" ""
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter run · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; clear 2>/dev/null || true
+    case "${UI_VAL[$UI_PICK]}" in
+      next) case "$nxt" in
+              init) id_stage1_init ;; rename) id_stage2_rename ;; cleanup) id_stage3_cleanup ;;
+              login) cmd_identity_status ;;
+              *) info "Nothing left to do — you're already on a custom user."; cmd_identity_status ;;
+            esac; pauseenter ;;
+      user) id_change_username; pauseenter ;;
+      host) cmd_identity_hostname; pauseenter ;;
+      s1)   id_stage1_init; pauseenter ;;
+      s2)   id_stage2_rename; pauseenter ;;
+      s3)   id_stage3_cleanup; pauseenter ;;
+      back) return 0 ;;
+    esac
+  done
+}
+
+ui_header_identity() {
+  local d=""
+  ui_header_main
+  id kali &>/dev/null && d=kali; id parrot &>/dev/null && d="${d:+$d, }parrot"
+  echo
+  echo -e "  ${DIM}User${NC}       $(whoami)   ${DIM}Hostname${NC}  $(hostname)   ${DIM}Home${NC}  $HOME"
+  if [ -n "$d" ]; then echo -e "  ${YELLOW}Default account still present:${NC} $d"
+  else echo -e "  ${GREEN}✔${NC} No default kali/parrot account"; fi
+  echo -e "  ${DIM}Next step${NC}  $(id_next_stage_label)"
+  echo "  "   # spacer ($(...) would strip a bare blank line)
+}
+
+identity_menu_plain() {
   while true; do
     echo -e "\n${CYAN}IDENTITY — new sudo user + hostname${NC}\n"
     cmd_identity_status
@@ -4957,6 +5080,7 @@ identity_menu() {
     echo -e "  ${GREEN}3)${NC} Stage 1: init     ${DIM}(hostname + temp admin)${NC}"
     echo -e "  ${GREEN}4)${NC} Stage 2: rename   ${DIM}(rename kali/parrot → your user)${NC}"
     echo -e "  ${GREEN}5)${NC} Stage 3: cleanup  ${DIM}(delete temp admin, set password)${NC}"
+    echo -e "  ${GREEN}6)${NC} Change username   ${DIM}(same stages, hostname unchanged)${NC}"
     echo -e "  ${YELLOW}B)${NC} Back\n"
     menu_read "${CYAN}?${NC} Choice: "
     case "$choice" in
@@ -4968,11 +5092,235 @@ identity_menu() {
       3) id_stage1_init; pauseenter ;;
       4) id_stage2_rename; pauseenter ;;
       5) id_stage3_cleanup; pauseenter ;;
+      6) id_change_username; pauseenter ;;
       [Bb]|__eof__) return ;;
       '') ;;
       *) warn "Invalid choice."; sleep 1 ;;
     esac
   done
+}
+
+# ═════════════════════════════════════════════════════════════════
+# WALLPAPER + LOGIN BACKGROUND — one image for the desktop and the
+# LightDM login screen. Images that ship with RedForge live in
+# assets/wallpapers/ next to the script; any other image path works too.
+# The image is copied to /usr/share/backgrounds/redforge/ because the
+# login screen runs as the 'lightdm' user and can't read your home.
+# Backups: the greeter config gets <file>.redforge.bak (first run only);
+# your previous desktop wallpaper is saved in ~/.config/redforge/wallpaper.prev.
+# ═════════════════════════════════════════════════════════════════
+WP_SYS_DIR="/usr/share/backgrounds/redforge"
+WP_ASSETS="$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/assets/wallpapers"
+WP_CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/redforge"
+WP_PREV="$WP_CONF_DIR/wallpaper.prev"
+
+wp_shipped() { local f; for f in "$WP_ASSETS"/*; do [ -f "$f" ] && wp_is_image "$f" && echo "$f"; done; return 0; }
+wp_is_image() { case "${1,,}" in *.png|*.jpg|*.jpeg|*.webp|*.svg) [ -r "$1" ] ;; *) return 1 ;; esac; }
+wp_desktop() {  # xfce | mate | gnome | kde | "" — from the session, else from what's installed
+  local d="${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-}}"; d="${d,,}"
+  case "$d" in
+    *xfce*) echo xfce ;; *mate*) echo mate ;; *gnome*|*unity*|*budgie*|*cinnamon*) echo gnome ;; *kde*|*plasma*) echo kde ;;
+    *) if command -v xfconf-query >/dev/null 2>&1; then echo xfce
+       elif command -v gsettings >/dev/null 2>&1 && gsettings list-schemas 2>/dev/null | grep -qx org.mate.background; then echo mate
+       elif command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then echo kde
+       elif command -v gsettings >/dev/null 2>&1; then echo gnome; fi ;;
+  esac
+}
+wp_greeter() {  # gtk | slick | gdm | "" — which login screen this machine uses
+  local g=""
+  [ -f /etc/lightdm/lightdm-gtk-greeter.conf ] && g=gtk
+  [ -f /etc/lightdm/slick-greeter.conf ] && g=slick
+  case "$(readlink -f /etc/alternatives/lightdm-greeter 2>/dev/null)" in
+    *slick*) g=slick ;; *gtk*) g=gtk ;;
+  esac
+  [ -z "$g" ] && grep -qs gdm /etc/X11/default-display-manager && g=gdm
+  echo "$g"
+}
+
+# Copy the image where every account (including lightdm) can read it; prints the new path.
+wp_install_image() {
+  local src="$1" dst
+  dst="$WP_SYS_DIR/$(basename "$1")"
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would copy $(basename "$src") to $WP_SYS_DIR/ (mode 644)" >&2
+  else
+    sudo install -D -m 644 "$src" "$dst" || return 1
+    sudo chmod 755 "$WP_SYS_DIR"
+  fi
+  echo "$dst"
+}
+
+# Desktop wallpaper for the logged-in user (needs the desktop session's D-Bus).
+wp_set_desktop() {
+  local img="$1" de p n=0
+  de="$(wp_desktop)"
+  case "$de" in
+    xfce)
+      local props
+      props="$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/last-image$')"
+      if [ -z "$props" ]; then
+        # no backdrop yet (fresh profile): create it for every connected monitor
+        local m
+        for m in $(xrandr --listmonitors 2>/dev/null | awk 'NR>1{print $NF}'); do props+="/backdrop/screen0/monitor${m}/workspace0/last-image"$'\n'; done
+        [ -n "$props" ] || props="/backdrop/screen0/monitor0/workspace0/last-image"
+      fi
+      if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would set $(wc -l <<<"$props") XFCE backdrop(s) to $img (zoomed)"; return 0; fi
+      if ! xfconf-query -c xfce4-desktop -l >/dev/null 2>&1; then
+        warn "Can't reach the XFCE settings (run this from your desktop session, not SSH/root)."; return 1
+      fi
+      [ -s "$WP_PREV" ] || { mkdir -p "$WP_CONF_DIR"; while IFS= read -r p; do [ -n "$p" ] && printf 'xfce\t%s\t%s\n' "$p" "$(xfconf-query -c xfce4-desktop -p "$p" 2>/dev/null)"; done <<<"$props" > "$WP_PREV"; }
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        xfconf-query -c xfce4-desktop -p "$p" -n -t string -s "$img" 2>/dev/null || xfconf-query -c xfce4-desktop -p "$p" -s "$img" || continue
+        xfconf-query -c xfce4-desktop -p "${p%/last-image}/image-style" -n -t int -s 5 2>/dev/null || xfconf-query -c xfce4-desktop -p "${p%/last-image}/image-style" -s 5 2>/dev/null
+        n=$((n + 1))
+      done <<<"$props"
+      [ "$n" -gt 0 ] && info "Desktop wallpaper set on $n XFCE backdrop(s) (zoomed to fill)." ;;
+    mate)
+      [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would set MATE picture-filename to $img (zoom)"; return 0; }
+      [ -s "$WP_PREV" ] || { mkdir -p "$WP_CONF_DIR"; printf 'mate\t%s\n' "$(gsettings get org.mate.background picture-filename 2>/dev/null)" > "$WP_PREV"; }
+      gsettings set org.mate.background picture-filename "$img" && gsettings set org.mate.background picture-options zoom \
+        && info "Desktop wallpaper set (MATE)." ;;
+    gnome)
+      [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would set GNOME picture-uri (light + dark) to file://$img"; return 0; }
+      [ -s "$WP_PREV" ] || { mkdir -p "$WP_CONF_DIR"; printf 'gnome\t%s\n' "$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null)" > "$WP_PREV"; }
+      gsettings set org.gnome.desktop.background picture-uri "file://$img" \
+        && { gsettings set org.gnome.desktop.background picture-uri-dark "file://$img" 2>/dev/null || true; } \
+        && gsettings set org.gnome.desktop.background picture-options zoom && info "Desktop wallpaper set (GNOME)." ;;
+    kde)
+      dry_or_run "Setting the Plasma wallpaper" plasma-apply-wallpaperimage "$img" ;;
+    *) warn "No supported desktop found (XFCE, MATE, GNOME, KDE) — set the wallpaper by hand: $img"; return 1 ;;
+  esac
+}
+
+# Login screen background (LightDM). Edits the [greeter] section in place, backup first.
+wp_set_login() {
+  local img="$1" g conf sec key extra
+  g="$(wp_greeter)"
+  case "$g" in
+    gtk)   conf=/etc/lightdm/lightdm-gtk-greeter.conf; sec='[greeter]'; key=background; extra="user-background" ;;
+    slick) conf=/etc/lightdm/slick-greeter.conf;       sec='[Greeter]'; key=background; extra="draw-user-backgrounds" ;;
+    gdm)   warn "GDM login screen: its background is part of the GNOME Shell theme — not changed. Desktop wallpaper only."; return 1 ;;
+    *)     warn "No LightDM greeter config found — login background not changed."; return 1 ;;
+  esac
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would back up $conf and set ${key}=${img}, ${extra}=false"
+    return 0
+  fi
+  ensure_sudo || return 1
+  [ -f "$conf" ] || printf '%s\n' "$sec" | sudo tee "$conf" >/dev/null
+  [ -f "$conf.redforge.bak" ] || sudo cp -p "$conf" "$conf.redforge.bak"
+  # awk: replace key/extra inside the section (commented or not), add them if missing
+  mkdir -p "$WP_CONF_DIR"
+  awk -v sec="$sec" -v k="$key" -v v="$img" -v x="$extra" '
+    function flush() { if (insec) { if (!dk) print k " = " v; if (!dx) print x " = false" } }
+    /^\[/ { flush(); insec = ($0 == sec); if (insec) seen = 1; print; next }
+    insec && $0 ~ "^#? *" k " *=" { if (!dk) print k " = " v; dk = 1; next }
+    insec && $0 ~ "^#? *" x " *=" { if (!dx) print x " = false"; dx = 1; next }
+    { print }
+    END { flush(); if (!seen) { print sec; print k " = " v; print x " = false" } }
+  ' "$conf" > "$WP_CONF_DIR/.greeter.tmp" && sudo install -m 644 "$WP_CONF_DIR/.greeter.tmp" "$conf"
+  rm -f "$WP_CONF_DIR/.greeter.tmp"
+  grep -q "^${key} = ${img}$" "$conf" && info "Login background set ($(basename "$conf"); backup: $conf.redforge.bak). You'll see it at the next login or lock." \
+    || { error "Couldn't update $conf."; return 1; }
+}
+
+cmd_wallpaper() {  # [image|restore] [--desktop-only|--login-only]
+  local img="" what=both a
+  for a in "$@"; do
+    case "$a" in
+      --desktop-only) what=desktop ;;
+      --login-only)   what=login ;;
+      restore)        wp_restore; return ;;
+      -*) error "Usage: ./${APP_CMD} wallpaper [image|restore] [--desktop-only|--login-only]"; return 1 ;;
+      *) img="$a" ;;
+    esac
+  done
+  if [ -z "$img" ]; then img="$(wp_shipped | head -1)"; fi
+  [ -n "$img" ] || { error "No image given and none ship in $WP_ASSETS."; return 1; }
+  [ -f "$img" ] || [ ! -f "$WP_ASSETS/$img" ] || img="$WP_ASSETS/$img"
+  wp_is_image "$img" || { error "'$img' isn't a readable .png/.jpg/.jpeg/.webp/.svg image."; return 1; }
+  img="$(readlink -f "$img")"
+  section "Wallpaper + login background"
+  echo -e "  ${DIM}Image${NC}    $(basename "$img")"
+  echo -e "  ${DIM}Desktop${NC}  $(wp_desktop || true)${DIM}   Login screen${NC}  $( g="$(wp_greeter)"; case "$g" in gtk) echo "LightDM (GTK greeter)" ;; slick) echo "LightDM (Slick greeter)" ;; gdm) echo "GDM" ;; *) echo "none found" ;; esac)"
+  [ "$DRY_RUN" = true ] || ensure_sudo || return 1
+  local dst rc=0
+  dst="$(wp_install_image "$img")" || { error "Couldn't copy the image to $WP_SYS_DIR."; return 1; }
+  [ "$DRY_RUN" = true ] || info "Image installed: $dst"
+  [ "$what" = login ]   || wp_set_desktop "$dst" || rc=1
+  [ "$what" = desktop ] || wp_set_login "$dst" || rc=1
+  return $rc
+}
+
+wp_restore() {
+  local conf done=0 de p v
+  section "Restore wallpaper + login background"
+  for conf in /etc/lightdm/lightdm-gtk-greeter.conf /etc/lightdm/slick-greeter.conf; do
+    [ -f "$conf.redforge.bak" ] || continue
+    dry_or_run "Restoring $(basename "$conf")" sudo cp -p "$conf.redforge.bak" "$conf" && done=1
+  done
+  if [ -s "$WP_PREV" ]; then
+    while IFS=$'\t' read -r de p v; do
+      case "$de" in
+        xfce)  [ -n "$v" ] && { [ "$DRY_RUN" = true ] && echo -e "${DIM}[dry-run]${NC} would set $p back to $v" || xfconf-query -c xfce4-desktop -p "$p" -s "$v" 2>/dev/null || xfconf-query -c xfce4-desktop -p "$p" -n -t string -s "$v"; } ;;
+        mate)  [ "$DRY_RUN" = true ] || gsettings set org.mate.background picture-filename "$(eval echo "$p")" ;;
+        gnome) [ "$DRY_RUN" = true ] || gsettings set org.gnome.desktop.background picture-uri "$(eval echo "$p")" ;;
+      esac
+    done < "$WP_PREV"
+    [ "$DRY_RUN" = true ] || rm -f "$WP_PREV"
+    done=1; info "Desktop wallpaper restored."
+  fi
+  [ "$done" = 1 ] || note "Nothing to restore — RedForge hasn't changed the wallpaper or login screen here."
+}
+
+wallpaper_menu_ui() {
+  local f start="" v
+  while true; do
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="Wallpaper + login background"
+    ui_head "SHIPPED WITH REDFORGE"
+    while IFS= read -r f; do
+      [ -n "$f" ] && ui_item "$(basename "${f%.*}" | tr '_-' '  ')" "img:$f" "Sets $(basename "$f") as your desktop wallpaper and the login-screen background (LightDM). Backs up the greeter config." "$(file -b "$f" 2>/dev/null | grep -o '[0-9]* x [0-9]*' | tr -d ' ')" "$DIM"
+    done < <(wp_shipped)
+    ui_head "OTHER"
+    ui_item "Use another image…" other "Type the full path where your image is stored (e.g. ~/Pictures/wallpaper.png). Desktop wallpaper + login background." "" ""
+    ui_item "Restore the original wallpaper + login screen" restore "Puts back the greeter config backup and your previous desktop wallpaper." "" ""
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter apply · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; clear 2>/dev/null || true
+    v="${UI_VAL[$UI_PICK]}"
+    case "$v" in
+      img:*) wp_confirm_apply "${v#img:}" ;;
+      other) wp_ask_path && wp_confirm_apply "$WP_ANS" ;;
+      restore) wp_restore; pauseenter ;;
+      back) return 0 ;;
+    esac
+  done
+}
+# Ask for the path of the user's own image; Tab completes paths, empty answer cancels.
+wp_ask_path() {
+  local f
+  echo -e "  ${DIM}Full path to the image (.png .jpg .jpeg .webp .svg), e.g. ~/Pictures/my-wallpaper.png — Tab completes, Enter on empty cancels.${NC}"
+  while true; do
+    read -rep "$(echo -e "${CYAN}?${NC} Image path: ")" f || return 1
+    [ -n "$f" ] || { note "Cancelled."; pauseenter; return 1; }
+    f="${f/#\~/$HOME}"; f="${f%/}"
+    f="${f#\"}"; f="${f%\"}"; f="${f#\'}"; f="${f%\'}"   # pasted with quotes
+    if [ -d "$f" ]; then warn "'$f' is a folder — give the image file inside it."; continue; fi
+    [ -e "$f" ] || { warn "No file at '$f'."; continue; }
+    wp_is_image "$f" || { warn "'$f' isn't a readable .png/.jpg/.jpeg/.webp/.svg image."; continue; }
+    WP_ANS="$(readlink -f "$f")"; return 0
+  done
+}
+
+wp_confirm_apply() {
+  local a
+  read -rp "$(echo -e "${CYAN}?${NC} Use $(basename "$1") as the desktop wallpaper AND login background? [Y/n]: ")" a
+  [[ "$a" =~ ^[Nn]$ ]] || cmd_wallpaper "$1"
+  pauseenter
 }
 
 # ═════════════════════════════════════════════════════════════════
@@ -6072,8 +6420,13 @@ ui_header_main() {
   [ "$DRY_RUN" = true ] && dr="  ${YELLOW}● DRY RUN${NC}"
   [ "$ENGINE_DOCKER" = "not installed" ] && d="${RED}✘${NC}" || d="${GREEN}✔${NC}"
   [ "$ENGINE_PODMAN" = "not installed" ] && p="${RED}✘${NC}" || p="${GREEN}✔${NC}"
-  echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}${dr}"
-  echo -e "  ${DIM}$(distro_check_label) · $(virt_label)${NC}"
+  if rf_logo_fits && [ "$(tput lines 2>/dev/null || echo 24)" -ge 32 ]; then
+    rf_logo
+    echo -e "  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}${dr}"
+  else
+    echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}red team workstation forge${NC}  ${BOLD}v${VERSION}${NC}${dr}"
+  fi
+  echo -e "  ${DIM}$(distro_check_label) · $(virt_label) · ${NC}$(whoami)${DIM}@${NC}$(hostname)"
   echo -e "  ${DIM}tools${NC} ${SCAN_INST}/${SCAN_TOTAL} ${GREEN}$(progress_bar "$SCAN_INST" "$SCAN_TOTAL" 18)${NC}  ${DIM}docker${NC} ${d}  ${DIM}podman${NC} ${p}  ${DIM}toolset${NC} $(toolset_installed_count)/$(wc -w <<<"$MY_TOOLSET")"
 }
 
@@ -7033,6 +7386,7 @@ main_menu_ui() {
     UI_HDRFN=ui_header_main
     ui_head "SETUP"
     ui_item "$NEWSYS_LABEL" newvm "First run: signing key, sources, dev packages, rockyou, shell PATH, docker compose, Chrome/Ghidra/VS Code, core tools, then your toolset and guest tools / hardware setup." "first run" "$DIM"
+    ui_item "Identity — your username + hostname" identity "Rename the default kali/parrot user to your own name (UID, groups, files and home kept) and set the machine's hostname. Guided, 3 short stages." "$(case "$(id_next_stage)" in init) echo "default user" ;; rename) echo "stage 2 of 3" ;; cleanup) echo "stage 3 of 3" ;; *) echo "✓ $(whoami)" ;; esac)" "$DIM"
     ui_item "My toolset" toolset "Install, modify or run an engagement install (toolset first, then extras). Currently ${n} tools, ${inst} installed." "${inst}/${n}" "$GREEN"
     ui_head "TOOLS BY CATEGORY"
     for cat in "${CATEGORY_KEYS[@]}"; do
@@ -7049,6 +7403,8 @@ main_menu_ui() {
     ui_head "SYSTEM & MORE"
     ui_item "System & maintenance" maint "Fix missing, VM guest tools / hardware, apt maintenance, mirror speedtest, Docker/Podman, identity, root login, timezone, keyboard." "" ""
     ui_item "Shell — prompt style, colors, extras" shell "Pick a prompt style and color theme with a live preview (Classic, Exegol, Pentest HUD, Minimal, Powerline, Starship), plus extras. Autosuggestions, fzf and history always. Backs up ~/.zshrc first." "$(shell_conf_load; echo "$PROMPT_STYLE")" "$DIM"
+    ui_item "Wallpaper + login background" wallpaper "Set an image (Sith-Darkside-Hacker ships with RedForge, or any of yours) as the desktop wallpaper and the login screen background. Restore puts the originals back." "" ""
+    ui_item "Preview all styles and themes" styles "Every prompt style, every color theme and the Starship presets, each with a typed command in its colors. Changes nothing — then pick one with 'Shell'." "" ""
     ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
     ui_item "Doctor (environment check)" doctor "Distro, platform, containers, toolchains, Impacket and key dependencies." "" ""
     ui_item "Install EVERYTHING" all "Installs every tool in every category. Takes a long time." "" ""
@@ -7067,6 +7423,7 @@ main_menu_ui() {
     case "${UI_VAL[$UI_PICK]}" in
       cat:*)     category_menu_ui "${UI_VAL[$UI_PICK]#cat:}" ;;
       newvm)     SCAN_DIRTY=1; sys_new_vm_setup; pauseenter ;;
+      identity)  identity_menu ;;
       toolset)   toolset_menu_ui ;;
       outdated)  cmd_outdated; pauseenter ;;
       update)    update_menu_ui ;;
@@ -7079,12 +7436,30 @@ main_menu_ui() {
         SCAN_DIRTY=1; pauseenter ;;
       uninstall) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
       shell)     cmd_shell; SCAN_DIRTY=1; pauseenter ;;
+      styles)    shell_styles_menu ;;
+      wallpaper) wallpaper_menu_ui ;;
       restore)   cmd_shell_restore; pauseenter ;;
       doctor)    cmd_doctor; pauseenter ;;
       help)      cmd_help; pauseenter ;;
       quit)      echo "Bye."; exit 0 ;;
     esac
   done
+}
+
+# Menu entry: the same view as `redforge shell styles`, paged so the long list can be scrolled.
+shell_styles_menu() {
+  if ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; then
+    shell_preview_deps starship || true
+    _RF_PREVIEW=()
+  fi
+  if [ -t 1 ] && command -v less >/dev/null 2>&1; then
+    echo -e "  ${DIM}Opening the preview — ↑↓ / PgUp PgDn scroll, q goes back to the menu.${NC}"
+    sleep 1
+    RF_STYLES_NODEPS=1 cmd_shell_styles 2>&1 | less -RX
+  else
+    RF_STYLES_NODEPS=1 cmd_shell_styles
+    pauseenter
+  fi
 }
 
 uninstall_tool() {
@@ -7865,6 +8240,7 @@ case "${1:-}" in
   mirror)         banner; sys_mirror_speedtest ;;
   enable-root)    banner; sys_enable_root_login ;;
   identity|id-setup) banner; shift; cmd_identity "$@" ;;
+  wallpaper|background) banner; shift; cmd_wallpaper "$@" ;;
   container|containers|engine) banner; sys_install_container_engine "${2:-}" ;;
   maintenance|apt)
     banner

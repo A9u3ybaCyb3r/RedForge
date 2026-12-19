@@ -166,7 +166,9 @@ def t_main_menu_renders(s):
     check("main menu: hint line has no letter-shortcut text", "shortcut" not in scr.lower(), scr)
     check("main menu: update + outdated entries exist", "Check for outdated tools" in scr and "Update outdated tools" in scr, scr)
     check("main menu: system upgrade entry exists", re.search(r"Upgrade (Kali|Parrot|the system) \(system packages\)", scr) is not None, scr)
-    check("main menu: dev toolchains entry exists", "pipx · Go · Rust · Nim" in scr, scr)
+    check("main menu: big RedForge logo on a tall terminal", "██████╗ ███████╗██████╗" in scr, scr)
+    check("main menu: Identity entry under SETUP", [l.strip() for l in scr.splitlines()].index("SETUP") + 2 == next((i for i, l in enumerate(scr.splitlines()) if "Identity — your username + hostname" in l), -1), scr)
+    check("main menu: dev toolchains entry exists (list scrolls to it)", goto(s, "pipx · Go · Rust · Nim"), s.cursor_line())
 
 
 def t_arrows_move_cursor(s):
@@ -195,7 +197,8 @@ def t_letters_do_nothing(s):
 
 def t_open_submenu_and_back(s):
     s.wait_for("SETUP")
-    s.send("down", "enter")  # My toolset
+    goto(s, "My toolset")
+    s.send("enter")
     ok = s.wait_for("Modify my toolset", 10)
     scr = s.screen()
     check("submenu: Enter opens My toolset", ok and "Install my toolset" in scr and "Engagement install" in scr, scr)
@@ -226,7 +229,8 @@ def t_category_ticking(s):
 
 def t_toolset_editor_checklist(s):
     s.wait_for("SETUP")
-    s.send("down", "enter")
+    goto(s, "My toolset")
+    s.send("enter")
     s.wait_for("Modify my toolset", 10)
     s.send("down", "down", "enter")  # Modify my toolset
     ok = s.wait_for("Modify my toolset", 10) and s.wait_for("selected", 10)
@@ -236,6 +240,45 @@ def t_toolset_editor_checklist(s):
     check("toolset editor: current toolset is pre-ticked", n is not None and int(n.group(1)) > 10, scr)
     s.send("esc")
     check("toolset editor: Esc cancels without saving", not Path(s.home, ".config/redforge/toolset.conf").exists())
+
+
+def t_identity_menu(s):
+    s.wait_for("SETUP")
+    check("identity: reachable from the main menu", goto(s, "Identity — your username"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("STAGES (manual)", 10)
+    scr = s.screen()
+    check("identity: arrow-key screen with status, guided step, hostname and stages",
+          ok and "Hostname" in scr and "Change username" in scr and "Change hostname only" in scr and "Stage 2: rename" in scr and "Next step" in scr, scr)
+    check("identity: no letter/number shortcuts", not re.search(r"^\s+[0-9A-Z]\) ", scr, re.M), scr)
+    s.send("esc")
+    check("identity: Esc returns to the main menu", s.wait_for("TOOLS BY CATEGORY", 10), s.screen())
+
+
+def t_wallpaper_menu(s):
+    s.wait_for("SETUP")
+    check("wallpaper: reachable from the main menu", goto(s, "Wallpaper + login background"), s.cursor_line())
+    s.send("enter")
+    ok = s.wait_for("SHIPPED WITH REDFORGE", 10)
+    scr = s.screen()
+    check("wallpaper: lists the shipped image, another image and restore",
+          ok and "Sith Darkside Hacker" in scr and "Use another image" in scr and "Restore the original" in scr, scr)
+    goto(s, "Use another image")
+    s.send("enter")
+    check("wallpaper: 'another image' asks for the path where it's stored", s.wait_text("Image path:", 10), ANSI.sub("", s.raw())[-800:])
+    s.send(s.home + "\r", settle=0.8)
+    check("wallpaper: a folder is refused with a hint", s.wait_text("is a folder", 5), ANSI.sub("", s.raw())[-800:])
+    s.send(s.home + "/nope.png\r", settle=0.8)
+    check("wallpaper: a missing file is refused", s.wait_text("No file at", 5), ANSI.sub("", s.raw())[-800:])
+    img = os.path.join(s.home, "my wall.jpg")
+    open(img, "wb").write(b"\xff\xd8\xff")
+    s.send("'" + img + "'\r", settle=0.8)   # pasted with quotes, space in the name
+    check("wallpaper: a valid image path leads to the confirmation", s.wait_text("Use my wall.jpg as the desktop wallpaper AND login background", 5), ANSI.sub("", s.raw())[-800:])
+    s.send("n\r", settle=0.8)
+    s.send("\r", settle=0.8)   # Press Enter to continue
+    check("wallpaper: answering no returns to the wallpaper screen", s.wait_for("SHIPPED WITH REDFORGE", 10), s.screen())
+    s.send("esc")
+    check("wallpaper: Esc returns to the main menu", s.wait_for("SYSTEM & MORE", 10), s.screen())
 
 
 def t_toolchain_menu(s):
@@ -317,6 +360,34 @@ def t_shell_starship_screen(s):
     check("shell: ↓ on the Starship screen re-renders it (matrix green)", b"38;5;46" in s.buf[mark:], s.cursor_line())
 
 
+def t_shell_styles_preview_entry(s):
+    s.wait_for("SETUP")
+    check("styles: 'Preview all styles and themes' reachable with the arrows", goto(s, "Preview all styles"), s.cursor_line())
+    s.send("enter")
+    end = time.time() + 60
+    while time.time() < end:   # without starship/fonts it first offers to install them: decline
+        s.pump(0.3)
+        txt = ANSI.sub("", s.raw())
+        if "Prompt styles" in txt:
+            break
+        if re.search(r"\[[yY]/[nN]\]:? *$", txt.rstrip("\n")):
+            s.send("n\r")
+    s.pump(2)
+    txt = ANSI.sub("", s.raw())
+    check("styles: preview opens with styles and themes", "Prompt styles" in txt and "┌──(" in txt, txt[-1500:])
+    paged = shutil.which("less") is not None
+    if paged:
+        s.send("G", settle=1.0)  # less: jump to the end
+    else:
+        s.wait_text("Press Enter to continue", 30)
+    txt = ANSI.sub("", s.raw())
+    check("styles: the end of the preview says nothing was changed", "Nothing was changed" in txt, txt[-1500:])
+    s.send("q" if paged else "enter")
+    check("styles: q returns to the main menu", s.wait_for("Preview all styles", 15) and "SYSTEM & MORE" in s.screen(), s.screen()[-1500:])
+    check("styles: preview wrote no ~/.zshrc or shell.conf",
+          not os.path.exists(s.home + "/.zshrc") and not os.path.exists(s.home + "/.config/redforge/shell.conf"), os.listdir(s.home))
+
+
 def t_quit_restores_terminal(s):
     s.wait_for("SETUP")
     s.send("esc", settle=0.8)
@@ -380,7 +451,8 @@ def t_plain_flag_on_tty(s):
 if __name__ == "__main__":
     only = sys.argv[2] if len(sys.argv) > 2 else None
     for fn in (t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back,
-               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
+               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_identity_menu, t_wallpaper_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
+               t_shell_styles_preview_entry,
                t_quit_restores_terminal,
                t_ctrl_c_restores_terminal):
         with_session(fn, ["--dry-run"])

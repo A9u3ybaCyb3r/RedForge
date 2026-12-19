@@ -95,6 +95,60 @@ grep -q '^# redforge-prompt-start' "/home/$NEW/.zshrc" && ok ".zshrc with the pr
 OUT="$(as "$NEW" "bash $RF identity status" | strip)"
 grep -q "already on a custom user" <<<"$OUT" && ok "identity status: nothing left to do" || nok "identity status" "$OUT"
 
+# ── 2b. identity username: the same 3 stages, hostname left alone
+echo; echo "── identity username: labuser → helper2 → operator (hostname unchanged) ──"
+useradd -m -s /bin/bash -G sudo,video labuser && echo marker > /home/labuser/keep.txt && chown labuser: /home/labuser/keep.txt
+LUID="$(id -u labuser)"; HBEFORE="$(hostname)"
+OUT="$(as labuser "printf 'operator\nhelper2\nHelperPass1!\nHelperPass1!\n' | bash $RF identity username" | strip)"
+id helper2 >/dev/null 2>&1 && id -nG helper2 | grep -qw sudo && ok "username stage 1: temp admin helper2 created in sudo" || nok "username stage 1" "$OUT"
+grep -q "Hostname" <<<"$OUT" && nok "  stage 1 asked for a hostname" "$OUT" || ok "  no hostname question"
+[ "$(hostname)" = "$HBEFORE" ] && ok "  hostname unchanged ($HBEFORE)" || nok "  hostname unchanged" "$(hostname)"
+grep -q 'RF_OLD_USER="labuser"' /etc/redforge.conf && grep -q 'RF_NEW_USER="operator"' /etc/redforge.conf && ok "  plan saved: labuser → operator" || nok "  plan saved" "$(cat /etc/redforge.conf 2>&1)"
+OUT="$(as labuser "bash $RF identity status" | strip)"
+grep -q "log in as 'helper2'" <<<"$OUT" && ok "  status tells labuser to log in as helper2" || nok "  status after stage 1" "$OUT"
+OUT="$(as helper2 "printf 'y\n' | bash $RF identity rename" | strip)"
+id operator >/dev/null 2>&1 && ! id labuser >/dev/null 2>&1 && [ "$(id -u operator)" = "$LUID" ] && ok "username stage 2: labuser renamed to operator (same UID)" || nok "username stage 2" "$OUT"
+id -nG operator 2>/dev/null | grep -qw video && ok "  groups kept (sudo, video)" || nok "  groups kept" "$(id operator 2>&1)"
+[ "$(stat -c %U /home/operator/keep.txt 2>/dev/null)" = operator ] && ok "  home moved to /home/operator, files owned by operator" || nok "  home moved"
+OUT="$(as operator "printf 'y\nn\n' | bash $RF identity cleanup" | strip)"
+! id helper2 >/dev/null 2>&1 && ok "username stage 3: cleanup removed helper2" || nok "username stage 3" "$OUT"
+
+# ── 2c. wallpaper + login background: real XFCE settings (xfconfd over D-Bus) + a Kali-style greeter config
+echo; echo "── wallpaper: XFCE desktop + LightDM GTK greeter ──"
+apt-get install -y -qq xfconf dbus >/dev/null 2>&1 || apt-get install -y -qq xfconf dbus-daemon >/dev/null 2>&1
+mkdir -p /etc/lightdm
+printf '[greeter]\nbackground = /usr/share/desktop-base/kali-theme/login/background\ntheme-name = Kali-Dark\n#user-background = true\nclock-format = %%d %%b, %%H:%%M\n' > /etc/lightdm/lightdm-gtk-greeter.conf
+cp /etc/lightdm/lightdm-gtk-greeter.conf /tmp/greeter.orig
+XP=/backdrop/screen0/monitorVirtual-1/workspace0
+cat > /tmp/wp-test.sh <<WPEOF
+#!/bin/bash
+export XDG_CURRENT_DESKTOP=XFCE
+if [ "\$1" = apply ]; then
+  xfconf-query -c xfce4-desktop -n -p $XP/last-image -t string -s /usr/share/old-wallpaper.jpg
+  bash $RF wallpaper
+else
+  bash $RF wallpaper restore
+fi
+echo "XF=\$(xfconf-query -c xfce4-desktop -p $XP/last-image) STYLE=\$(xfconf-query -c xfce4-desktop -p $XP/image-style 2>/dev/null)"
+WPEOF
+chmod 755 /tmp/wp-test.sh
+if command -v xfconf-query >/dev/null && command -v dbus-run-session >/dev/null; then
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh apply" | strip)"
+  IMG=/usr/share/backgrounds/redforge/Sith-Darkside-Hacker.png
+  [ "$(stat -c %a "$IMG" 2>/dev/null)" = 644 ] && cmp -s "$IMG" /rf/assets/wallpapers/Sith-Darkside-Hacker.png && ok "image installed to $IMG (644, identical)" || nok "image installed" "$OUT"
+  grep -q "XF=$IMG STYLE=5" <<<"$OUT" && ok "XFCE wallpaper set (zoomed)" || nok "XFCE wallpaper set" "$OUT"
+  G=/etc/lightdm/lightdm-gtk-greeter.conf
+  [ "$(grep -c '^background' $G)" = 1 ] && grep -qx "background = $IMG" $G && ok "greeter: background points at the image (one line)" || nok "greeter background" "$(cat $G)"
+  grep -qx 'user-background = false' $G && [ "$(grep -c 'user-background' $G)" = 1 ] && ok "greeter: user-background = false (commented line replaced)" || nok "greeter user-background" "$(cat $G)"
+  grep -qx 'theme-name = Kali-Dark' $G && grep -q '^clock-format' $G && ok "greeter: other settings kept" || nok "greeter other settings" "$(cat $G)"
+  cmp -s $G.redforge.bak /tmp/greeter.orig && ok "greeter: original backed up to .redforge.bak" || nok "greeter backup"
+  OUT="$(as "$NEW" "dbus-run-session -- /tmp/wp-test.sh restore" | strip)"
+  grep -q "XF=/usr/share/old-wallpaper.jpg" <<<"$OUT" && ok "restore: previous XFCE wallpaper back" || nok "restore desktop" "$OUT"
+  cmp -s $G /tmp/greeter.orig && ok "restore: greeter config back to the original" || nok "restore greeter" "$(cat $G)"
+else
+  nok "wallpaper test needs xfconf + dbus-run-session (apt install failed)"
+fi
+
 # ── 3. shell: Starship + every extra, real installs ───────────
 echo; echo "── shell: Starship + extras on $NEW ──"
 OUT="$(as "$NEW" "bash $RF shell --style starship --theme matrix --extras helpers,zoxide,eza,atuin" | strip)"

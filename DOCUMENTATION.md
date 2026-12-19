@@ -1,12 +1,12 @@
-# RedForge (formerly pentestkit) — full code walkthrough
+# RedForge — full code walkthrough
 
 Personal reference notes: the complete source of `~/Desktop/RedForge/redforge`,
 broken into sections in file order, each block of real code followed by a
 plain-English explanation of what it does and why. Pairs with `README.md`
 (usage-focused) — this file is the "read the code" version.
 
-> **Note:** sections 1–10 quote the original v1 source (when it was called
-> `pentestkit`), with command examples updated to `./redforge`. The structure,
+> **Note:** sections 1–10 quote the original v1 source, with command examples
+> updated to `./redforge`. The structure,
 > function names and flow still apply, but the file has grown (v3 is ~5,600
 > lines) and the tool catalog was later trimmed. **Section 11** covers what v3
 > added, **section 12** is the current catalog (generated from the script),
@@ -34,7 +34,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 16. [CI](#16-ci)
 17. [Bare metal and CPU architecture](#17-bare-metal-and-cpu-architecture)
 18. [What v3.2 added — output, paths, shell PATH block, toolchains, system upgrade](#18-what-v32-added)
-19. [What v3.3 added — prompt styles, themes, extras, end-to-end container tests](#19-what-v33-added)
+19. [What v3.3 and v3.4 added — prompt styles, themes, extras, RedForge look, end-to-end container tests](#19-what-v33-and-v34-added)
 
 ---
 
@@ -43,7 +43,7 @@ plain-English explanation of what it does and why. Pairs with `README.md`
 ```bash
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────
-# pentestkit — interactive red team tool installer for Kali/Parrot
+# redforge — interactive red team tool installer for Kali/Parrot
 #
 # Usage: ./redforge [--dry-run]
 #        ./redforge list
@@ -1596,7 +1596,7 @@ lines — never `source`d — and ignores any value that isn't in the lists abov
 `shell_apply_prompt`:
 
 1. `shell_strip_legacy` deletes every managed block, current or old:
-   markers `pimpmypentest-*`, `pentestkit-*` and `redforge-*` for
+   markers from older versions of the script and `redforge-*` for
    `exegol-prompt`, `prompt`, `history-tuning` and `extras`. This is what
    stops a machine set up by an older version of the script from ending up
    with two prompts.
@@ -1821,7 +1821,7 @@ SYSTEM & VM SETUP
   fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
-  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | hostname | status)
+  identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | status)
   container [docker|podman|both]  Install a container engine (Docker and/or Podman) + compose
   mirror                      Fastest-Kali-mirror speedtest, then rewrite sources.list (on confirm)
   enable-root                 Opt-in, gated root-login enable (interactive only)
@@ -2604,7 +2604,7 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   additions* (`fix headers`).
 - Plain menu: `K` upgrade, `V` preview, `L` toolchain status.
 
-## 19. What v3.3 added
+## 19. What v3.3 and v3.4 added
 
 - **Prompt picker** (`./redforge shell`): six styles (`classic` default,
   `exegol`, `hud`, `minimal`, `powerline`, `starship`), eight color themes,
@@ -2614,7 +2614,7 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
 - `./redforge shell styles` prints every style and theme; `--style`, `--theme`,
   `--preset` and `--extras` skip the picker.
 - **Legacy blocks migrated:** `.zshrc` files set up by older versions of the
-  script (`# pimpmypentest-*`, `# pentestkit-*`, `# redforge-exegol-prompt-*`)
+  script (older marker names and `# redforge-exegol-prompt-*`)
   get their blocks replaced instead of a second prompt stacked on top.
 - **`.zshrc` safety check:** after writing, `zsh -n` must pass, or the backup is
   restored and the failed version kept as `~/.zshrc.failed`. Because `zsh -n`
@@ -2659,4 +2659,65 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   installs `/usr/share/qtermwidget6/color-schemes/RedForge-Matrix.colorscheme`
   (pure black) and switches QTerminal to it when QTerminal isn't running
   (backup of `qterminal.ini`), otherwise prints where to select it.
+  Typing colors then switched to Kali's own pattern for every theme: command
+  and flags in one color, existing paths bold, quoted text yellow, separators
+  in a second color; `kali-red`/`red-team`/`blood` use Kali's exact colors
+  (green / yellow / blue), the others their palette. The main menu gained
+  "Preview all styles and themes" (the `shell styles` view, paged with
+  `less -R`, `q` returns to the menu).
+- **3.4.0 — RedForge look + identity in the main menu:** the script's own
+  colors are now a forge palette — crimson brand and selected row (196),
+  ember-orange headings and prompts (208), warm pale secondary text (223),
+  green success, yellow warnings, coral errors (always with ✘). The banner
+  and the menu header show a large block-letter logo, RED in crimson and
+  FORGE in fire tones, when the terminal is at least 70 columns (and 32 rows
+  for the menu); smaller terminals and piped/`NO_COLOR` output keep the
+  one-line title. The header now also shows `user@hostname`. **Identity**
+  moved up to the main menu's SETUP section (it is still in System &
+  maintenance) and its screen is now arrow-key driven: status (user,
+  hostname, home, default account, next step), a guided entry that names
+  the next stage, **Change hostname only**, and the three stages. The
+  numbered version remains for `--plain`.
+  **Change username** (`identity username`) runs the same three stages
+  with the hostname question skipped (stage 1 keeps the current hostname).
+  Stage 1 now also records the account being renamed (`RF_OLD_USER` in
+  `/etc/redforge.conf`), and while the plan waits, status and the guided
+  entry say "log in as '<temp admin>'". The container e2e runs the
+  username-only flow end to end (hostname unchanged; UID, groups, home and
+  files kept; temp admin removed).
+  **Wallpaper + login background** (`wallpaper [image|restore]
+  [--desktop-only|--login-only]`, menu SYSTEM & MORE): images ship in
+  `assets/wallpapers/` next to the script (`Sith-Darkside-Hacker.png`). The
+  image is installed to `/usr/share/backgrounds/redforge/` (644). Desktop:
+  XFCE sets every `/backdrop/.../last-image` property (created per monitor
+  from `xrandr` on a fresh profile) with `image-style` 5 (zoomed); MATE,
+  GNOME (`picture-uri` + `-dark`) and KDE are supported too. The previous
+  wallpaper is saved in `~/.config/redforge/wallpaper.prev`. Login: the GTK
+  greeter's `[greeter]` section (or Slick's `[Greeter]`) gets
+  `background = <image>` and `user-background = false` /
+  `draw-user-backgrounds = false`, replacing commented lines, keeping every
+  other setting, with a first-run backup `<file>.redforge.bak`. `restore`
+  reverts both. Container e2e: a real apply under `dbus-run-session` with
+  xfconfd and a Kali-style greeter file, then restore.
+  `newvm` asks "Also set the RedForge wallpaper … [Y/n]" right after
+  Proceed (only when an image ships and the run is interactive, not
+  `--yes`/dry-run) and runs `cmd_wallpaper` after the installs and before the
+  report; no → a note and the setup continues; a failed step → a warning and
+  the setup continues. The menu's "Use another image…" (`wp_ask_path`)
+  asks for the full path, re-asks on a folder, a missing file or a
+  non-image, strips pasted quotes, and Enter on empty cancels. Tests:
+  `ci/helpers/newvm-wallpaper-question.sh` runs the real `sys_new_vm_setup`
+  under `script` with the installs stubbed (yes, no, failure); the UI test
+  drives the path prompt.
+  **Manual guides** (`docs/manual/`): every automated job written out as plain
+  commands — `installation/01-new-vm-setup.md` (the `newvm` steps in order),
+  `02-dev-toolchains.md`, `03-tools-by-category.md` (all 122 tools),
+  `wallpaper/wallpaper-and-login-background.md` and
+  `identity/username-and-hostname.md`. The tool guide is generated by
+  `ci/gen-manual-tools.py` from a fresh-container dry-run transcript plus
+  `redforge.pins` (immutable URLs, SHA-256, pinned commits), with internal
+  helpers (`rf_clone`, `rf_dl`, release lookups) written out as shell. The
+  static tests `bash -n` every bash block in the guides and check that no
+  doc mentions the old project name. The power-management step no longer
+  prints "ps: command not found" on systems without procps.
 
