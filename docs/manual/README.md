@@ -11,6 +11,7 @@ a single step.
 | | [03-tools-by-category.md](installation/03-tools-by-category.md) | Every tool in every category (122), with exact install commands, checksums and pinned versions. |
 | [tools/](tools/) | [tool-reference.md](tools/tool-reference.md) | Every tool: a one-line check that it's installed, the install commands, and what to do when it breaks — per tool, plus common fixes for apt, pipx, git, Go, downloads and Docker. |
 | [terminal/](terminal/) | [terminal-background.md](terminal/terminal-background.md) | QTerminal's background color and transparency: a theme tint, pure black, or back to Kali's default. |
+| | [zsh-corrupt-history.md](terminal/zsh-corrupt-history.md) | Repair `zsh: corrupt history file` without losing entries. |
 | [wallpaper/](wallpaper/) | [wallpaper-and-login-background.md](wallpaper/wallpaper-and-login-background.md) | Desktop wallpaper (XFCE, MATE, GNOME, KDE) and the LightDM login-screen background, plus restore. |
 | [identity/](identity/) | [username-and-hostname.md](identity/username-and-hostname.md) | Rename the default `kali`/`parrot` user and set the hostname — together, username only, or hostname only. |
 

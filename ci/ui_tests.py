@@ -40,6 +40,7 @@ class Session:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(self.home)
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # a terminal never starts programs with Ctrl-C ignored; "&" in a script does
             os.execvpe("bash", ["bash", SCRIPT, *args], e)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.alive = True
@@ -164,7 +165,7 @@ def t_main_menu_renders(s):
     check("main menu: cursor starts on the first item", (s.cursor_line() or "").startswith("New VM setup") or (s.cursor_line() or "").startswith("New system setup"), s.cursor_line())
     check("main menu: no letter shortcuts are drawn beside items", not re.search(r"^ {2}[❯ ] [A-Z0-9=?] {1,2}[A-Za-z]", scr, re.M), scr)
     check("main menu: hint line has no letter-shortcut text", "shortcut" not in scr.lower(), scr)
-    check("main menu: update + outdated entries exist", "Check for outdated tools" in scr and "Update outdated tools" in scr, scr)
+    check("main menu: update + outdated entries exist", goto(s, "Check for outdated tools") and goto(s, "Update outdated tools"), s.screen())
     check("main menu: system upgrade entry exists", re.search(r"Upgrade (Kali|Parrot|the system) \(system packages\)", scr) is not None, scr)
     check("main menu: big RedForge logo on a tall terminal", "██████╗ ███████╗██████╗" in scr, scr)
     check("main menu: Identity entry under SETUP", [l.strip() for l in scr.splitlines()].index("SETUP") + 2 == next((i for i, l in enumerate(scr.splitlines()) if "Identity — your username + hostname" in l), -1), scr)
@@ -253,6 +254,73 @@ def t_identity_menu(s):
     check("identity: no letter/number shortcuts", not re.search(r"^\s+[0-9A-Z]\) ", scr, re.M), scr)
     s.send("esc")
     check("identity: Esc returns to the main menu", s.wait_for("TOOLS BY CATEGORY", 10), s.screen())
+
+
+def t_custom_tools(s):
+    """Real save (throw-away HOME); every install question is answered no."""
+    conf = s.home + "/.config/redforge/custom-tools.conf"
+    s.wait_for("SETUP")
+    check("custom: reachable from the main menu", goto(s, "My custom tools"), s.cursor_line())
+    s.send("enter")
+    check("custom: screen offers 'Add a tool'", s.wait_for("Add a tool…", 10), s.screen())
+    s.send("enter")
+    s.wait_text("Name:", 10)
+    s.send("Gobuster\r", settle=0.8)
+    check("custom: a built-in tool is recognised by name", s.wait_text("already has this tool: Gobuster", 10), ANSI.sub("", s.raw())[-800:])
+    s.send("\r", settle=0.8)
+    s.wait_for("Add a tool…", 10)
+    s.send("enter")
+    s.pump(1)
+    s.send("My Tool\r", settle=0.8)
+    s.send("apt install rf-no-such-pkg\r", settle=0.8)
+    check("custom: asks for further commands", s.wait_text("Next command (Enter = done)", 10), ANSI.sub("", s.raw())[-800:])
+    s.send("\r", settle=0.8)
+    ok = s.wait_for("Which category?", 10)
+    check("custom: category is picked with the arrows", ok and goto(s, "Reconnaissance"), s.screen())
+    s.send("enter")
+    s.wait_text("Short description", 10)
+    s.send("Testing\r", settle=1.5)
+    ok = s.wait_text("Save it?", 10)
+    out = ANSI.sub("", s.raw())[-1500:]
+    check("custom: summary shows the exact command, the check and the apt warning",
+          ok and "sudo apt install -y rf-no-such-pkg" in out and "apt package 'rf-no-such-pkg'" in out and "isn't in this machine's apt repos" in out, out)
+    s.send("y\r", settle=0.8)
+    s.wait_text("personal toolset too", 10)
+    s.send("n\r", settle=0.8)
+    s.wait_text("Install it now?", 10)
+    s.send("n\r", settle=0.8)
+    saved = open(conf).read() if os.path.exists(conf) else ""
+    check("custom: saved to custom-tools.conf", "[my_tool]" in saved and "check = apt:rf-no-such-pkg" in saved and "category = recon" in saved, saved)
+    s.send("\r", settle=0.8)
+    check("custom: the tool shows on the custom screen", s.wait_for("YOUR TOOLS", 10) and goto(s, "My Tool"), s.screen())
+    s.send("enter")
+    ok = s.wait_for("Remove from RedForge", 10)
+    check("custom: the tool has install, edit and remove", ok and "Install" in s.screen() and "Edit" in s.screen(), s.screen())
+    goto(s, "Edit")
+    s.send("enter")
+    s.wait_text("Edit My Tool", 10)
+    s.send(" 2\r", settle=0.8)            # name is prefilled: append
+    s.send("\r", "\r", "\r", settle=0.8)  # command, no more commands, check: keep
+    s.wait_for("Which category?", 10)
+    check("custom: edit starts on the current category", (s.cursor_line() or "").startswith("Reconnaissance"), s.screen())
+    s.send("enter", settle=0.8)
+    s.send("\r", settle=0.8)
+    s.send("y\r", settle=0.8)
+    s.wait_text("Install it now?", 5)
+    s.send("n\r", settle=0.8)
+    saved = open(conf).read()
+    check("custom: edit keeps the key and changes the name", saved.count("[my_tool]") == 1 and "name = My Tool 2" in saved and "description = Testing" in saved, saved)
+
+
+def t_move_and_retry(s):
+    s.wait_for("SETUP")
+    check("menu: 'Finish interrupted installs' is hidden when nothing is left", not goto(s, "Finish interrupted installs", 45), s.screen())
+    check("menu: self-update entry", goto(s, "Update RedForge itself"), s.cursor_line())
+    check("menu: export/import entry", goto(s, "Move my setup"), s.cursor_line())
+    s.send("enter")
+    s.wait_text("Choice (Enter = cancel)", 10)
+    s.send("1\r", settle=0.8)
+    check("menu: export from the menu (dry-run)", s.wait_text("would export your custom tools", 10), ANSI.sub("", s.raw())[-600:])
 
 
 def t_terminal_menu(s):
@@ -475,7 +543,7 @@ def t_system_menu(s):
     check("system menu: opens (apt + fixes sections)", ok and "apt update" in s.screen(), s.screen())
     check("system menu: has the full-upgrade and preview entries", "full-upgrade, with plan" in s.screen() and "upgrade" in s.screen().lower(), s.screen())
     s.send("esc")
-    check("system menu: Esc goes back", s.wait_for("TOOLS BY CATEGORY", 10))
+    check("system menu: Esc goes back", s.wait_for("My custom tools", 10) and (s.cursor_line() or "").startswith("System & maintenance"), s.screen())
 
 
 def t_small_terminal_scrolls(s):
@@ -504,17 +572,38 @@ def t_plain_flag_on_tty(s):
     check("--plain: q quits", s.exited())
 
 
+DRY = ["--dry-run"]
+SESSIONS = [(fn, DRY, {}) for fn in (
+    t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back, t_category_ticking,
+    t_toolset_editor_checklist, t_system_menu, t_identity_menu, t_move_and_retry, t_terminal_menu, t_wallpaper_menu,
+    t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen, t_shell_styles_preview_entry,
+    t_quit_restores_terminal, t_ctrl_c_restores_terminal)]
+SESSIONS += [(t_custom_tools, [], {}), (t_small_terminal_scrolls, DRY, {"rows": 16, "cols": 80}),
+             (t_plain_flag_on_tty, DRY + ["--plain"], {}), (t_piped_falls_back_to_plain, None, {})]
+
+
+def run_parallel(jobs):
+    """Each test has its own process, terminal and HOME, so they can overlap. RF_UI_JOBS=1 runs them in turn."""
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(i):
+        p = subprocess.run([sys.executable, "-B", "-I", os.path.abspath(__file__), SCRIPT, "--only", str(i)], capture_output=True, text=True)
+        out = p.stdout + p.stderr
+        if p.returncode and "NOT OK" not in out or "ran-to-the-end" not in out:
+            out += "NOT OK - " + SESSIONS[i][0].__name__ + " (did not run to the end)\n"
+        return out.replace("ran-to-the-end\n", "")   # no checks at all is fine: a test may skip itself
+    with ThreadPoolExecutor(jobs) as pool:
+        out = "".join(pool.map(one, range(len(SESSIONS))))
+    good, bad = len(re.findall(r"^ok ", out, re.M)), len(re.findall(r"^NOT OK", out, re.M))
+    print(out + f"\nui_tests: {good}/{good + bad} passed")
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
-    only = sys.argv[2] if len(sys.argv) > 2 else None
-    for fn in (t_main_menu_renders, t_arrows_move_cursor, t_letters_do_nothing, t_open_submenu_and_back,
-               t_category_ticking, t_toolset_editor_checklist, t_system_menu, t_identity_menu, t_terminal_menu, t_wallpaper_menu, t_toolchain_menu, t_shell_prompt_picker, t_shell_starship_screen,
-               t_shell_styles_preview_entry,
-               t_quit_restores_terminal,
-               t_ctrl_c_restores_terminal):
-        with_session(fn, ["--dry-run"])
-    with_session(t_small_terminal_scrolls, ["--dry-run"], rows=16, cols=80)
-    with_session(t_plain_flag_on_tty, ["--dry-run", "--plain"])
-    t_piped_falls_back_to_plain()
-    failed = [n for n, ok in results if not ok]
-    print(f"\nui_tests: {len(results) - len(failed)}/{len(results)} passed")
-    sys.exit(1 if failed else 0)
+    if len(sys.argv) > 3 and sys.argv[2] == "--only":
+        fn, args, kw = SESSIONS[int(sys.argv[3])]
+        with_session(fn, args, **kw) if args is not None else fn()
+        print("ran-to-the-end")
+        sys.exit(0 if all(ok for _, ok in results) else 1)
+    sys.exit(run_parallel(max(1, int(os.environ.get("RF_UI_JOBS", "3")))))

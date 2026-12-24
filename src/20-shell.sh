@@ -1,0 +1,1091 @@
+# ═════════════════════════════════════════════════════════════════
+# SHELL SETUP — zsh, plugins, prompt styles
+#
+# Writes managed blocks into ~/.zshrc, each wrapped in
+# "# redforge-<name>-start" / "# redforge-<name>-end" markers so re-running
+# refreshes the same block instead of appending a second, conflicting copy
+# (duplicate history settings, two competing PROMPT= assignments where only
+# the last one wins).
+# ═════════════════════════════════════════════════════════════════
+
+preflight_shell() {
+  step "Checking shell dependencies..."
+  check_tool zsh zsh
+  check_tool fzf fzf
+  check_pkg zsh-autosuggestions
+  check_pkg zsh-syntax-highlighting
+}
+
+# ═════════════════════════════════════════════════════════════════
+# PROMPT STYLES, COLOR THEMES AND SHELL EXTRAS
+#
+# Every style is plain zsh (no framework, no plugin manager) except
+# Starship, which is one binary. A choice is saved in
+# ~/.config/redforge/shell.conf and written to ~/.zshrc as the managed
+# block "# redforge-prompt-start … end" (extras: "redforge-extras").
+# Previews are rendered by zsh itself (print -P), so what the picker
+# shows is exactly what your terminal will draw.
+# ═════════════════════════════════════════════════════════════════
+SHELL_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/redforge/shell.conf"
+PROMPT_STYLES=(classic exegol hud minimal powerline starship)
+declare -A PROMPT_STYLE_LABEL=(
+  [classic]="Classic — two-line skull frame (default)"
+  [exegol]="Exegol — timestamp on every prompt"
+  [hud]="Pentest HUD — time, tun0 IP, target, exit code"
+  [minimal]="Minimal — one line, details on the right"
+  [powerline]="Powerline — colored blocks (needs a Powerline/Nerd font)"
+  [starship]="Starship — modern prompt engine with presets"
+)
+declare -A PROMPT_STYLE_DESC=(
+  [classic]="What you have today: ┌──(user💀host)-[path] / └─\$ with the Python venv shown live in the frame. Plain zsh."
+  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command line in your scrollback and logs carries a timestamp — handy for matching actions to client logs in a report."
+  [hud]="Built for engagements: clock, your tun0 VPN IP (HTB/OSCP/client VPN), the current target (settarget 10.10.10.5), venv, and the last exit code when it failed."
+  [minimal]="Short and quiet: path and ❯ on the left; failed exit code and clock on the right. Leaves the whole line for long commands."
+  [powerline]="Solid colored segments with arrow separators: user💀host, path, venv, and a red ✘ segment when a command fails. The arrows need the Powerline glyphs — RedForge installs fonts-powerline for them."
+  [starship]="A fast Rust prompt (apt package). Use any RedForge color theme, or one of Starship's presets (Tokyo Night, Gruvbox Rainbow…). Shows git, venv, command duration and status. If it isn't installed, RedForge offers to install it so you can see it."
+)
+PROMPT_THEMES=(kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night)
+# theme → 10 colors (zsh names or 256-color numbers):
+#   frame user host path accent skull error | powerline: segment-1 bg, segment-1 text, segment-2 bg
+# Picked for contrast on a dark terminal: bright, saturated foregrounds; dark segment backgrounds.
+declare -A PROMPT_THEME_COLORS=(
+  [kali-red]="red green green white yellow red red 160 231 236"
+  [matrix]="28 46 157 194 226 46 196 46 16 22"
+  [red-team]="196 231 196 231 214 196 196 124 231 234"
+  [blue-team]="33 231 45 231 226 45 196 25 231 17"
+  [purple-team]="99 196 45 231 226 201 196 54 231 234"
+  [cyberpunk]="201 51 226 231 46 201 196 51 16 53"
+  [blood]="160 231 196 231 208 160 196 88 231 234"
+  [ghost]="245 231 231 231 250 250 196 252 16 236"
+  [dracula]="141 84 212 231 228 203 203 141 16 236"
+  [tokyo-night]="111 149 176 231 222 204 204 111 16 236"
+)
+declare -A PROMPT_THEME_DESC=(
+  [kali-red]="Red frame, green user and host — the current Kali look (default)."
+  [matrix]="Green on black: dim frame, bright user, pale path, yellow venv, red errors; what you type is white. Comes with a pure-black terminal scheme."
+  [red-team]="Bright red frame, white user and path, red host. High contrast."
+  [blue-team]="Electric blue frame, white user, cyan host, white path."
+  [purple-team]="Red user, blue host on a violet frame — red and blue together."
+  [cyberpunk]="Neon: magenta frame, cyan user, yellow host."
+  [blood]="Dark crimson frame, white user, orange accents."
+  [ghost]="White and grey only; red appears only for errors. Calm for long sessions."
+  [dracula]="Purple frame, green user, pink host — Dracula palette."
+  [tokyo-night]="Blue frame, green user, magenta host — Tokyo Night."
+)
+# "redforge" = a Starship config generated from the RedForge theme you pick; the rest are Starship's own presets
+STARSHIP_PRESETS=(redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font)
+SHELL_EXTRAS=(helpers zoxide eza atuin)
+declare -A SHELL_EXTRA_LABEL=(
+  [helpers]="Pentest helpers — myip, tunip, settarget, serve, listen"
+  [zoxide]="zoxide — 'z proj' jumps to folders you use often"
+  [eza]="eza + bat — ls with colors/icons/git status, bat for syntax-highlighted files"
+  [atuin]="atuin — searchable history with time, folder and exit code (local only)"
+)
+declare -A SHELL_EXTRA_DESC=(
+  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
+  [zoxide]="Learns the folders you cd into; 'z eng' jumps to ~/engagements/acme. Plain cd is untouched."
+  [eza]="ls/ll/la/lt become eza (folders first, git status, tree view); bat (batcat on Debian) for reading files with highlighting. cat is not replaced."
+  [atuin]="Replaces Ctrl+R with a full-screen search over a SQLite history that records when, where and with what exit code each command ran. Sync is off unless you register. Up-arrow keeps its normal behaviour."
+)
+declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin")
+PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+
+shell_conf_load() {
+  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+  [ -r "$SHELL_CONF" ] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    v="${v%\"}"; v="${v#\"}"
+    case "$k" in
+      STYLE)    [[ " ${PROMPT_STYLES[*]} " == *" $v "* ]] && PROMPT_STYLE="$v" ;;
+      THEME)    [ -n "${PROMPT_THEME_COLORS[$v]:-}" ] && PROMPT_THEME="$v" ;;
+      STARSHIP) [[ " ${STARSHIP_PRESETS[*]} " == *" $v "* ]] && STARSHIP_PRESET="$v" ;;
+      EXTRAS)   SHELL_EXTRAS_ON="$(for e in $v; do [ -n "${SHELL_EXTRA_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_EXTRAS_ON="${SHELL_EXTRAS_ON% }" ;;
+    esac
+  done < "$SHELL_CONF"
+}
+shell_conf_save() {
+  [ "$DRY_RUN" = true ] && return 0
+  mkdir -p "${SHELL_CONF%/*}"
+  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" > "$SHELL_CONF"
+}
+
+# Colors for what you TYPE (zsh-syntax-highlighting + the autosuggestion "shadow"), per theme.
+# A known command/alias/builtin, sudo-style precommands, the command after | && ;, flags, paths
+# that exist, quoted strings and unknown commands each get their own color.
+# prompt_hl_styles <theme>  → lines "style-key=value"; key "ghost" is the autosuggestion color.
+prompt_hl_styles() {
+  local c; read -r -a c <<<"${PROMPT_THEME_COLORS[${1:-kali-red}]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  # Kali's own typing style for every theme: the command and its flags in one color, existing
+  # paths bold, quoted text yellow, | && ; > in a second color. red-team, blood and kali-red use
+  # Kali's exact colors; the other themes use their own palette. Red only ever means "error".
+  local cmd="fg=${c[1]}" path="bold" str="fg=${c[4]}" sep="fg=${c[0]},bold" ghost="fg=244"
+  case "$1" in
+    kali-red|red-team|blood) cmd="fg=green"; str="fg=yellow"; sep="fg=blue,bold" ;;
+    matrix)      cmd="fg=46";  path="fg=194,bold"; str="fg=229"; sep="fg=226,bold"; ghost="fg=65" ;;
+    blue-team)   cmd="fg=45";  sep="fg=33,bold" ;;
+    purple-team) cmd="fg=45";  sep="fg=201,bold" ;;
+    cyberpunk)   str="fg=226" ;;
+    ghost)       cmd="fg=231"; str="fg=252"; sep="fg=245,bold"; ghost="fg=246" ;;
+  esac
+  local opt="$cmd"
+  local k
+  for k in command alias builtin function hashed-command arg0 suffix-alias global-alias autodirectory; do echo "$k=$cmd"; done
+  echo "precommand=${cmd},underline"
+  echo "reserved-word=${sep}"
+  echo "commandseparator=${sep}"
+  echo "redirection=${sep}"
+  echo "unknown-token=fg=196,bold"
+  echo "single-hyphen-option=$opt"
+  echo "double-hyphen-option=$opt"
+  echo "path=$path"
+  echo "path_prefix=underline"
+  echo "path_pathseparator="
+  echo "path_prefix_pathseparator="
+  for k in single-quoted-argument double-quoted-argument dollar-quoted-argument; do echo "$k=$str"; done
+  echo "globbing=${sep}"
+  echo "history-expansion=${sep}"
+  echo "comment=fg=242"
+  echo "default=none"
+  echo "bracket-error=fg=196,bold"
+  echo "ghost=$ghost"
+}
+
+# zsh code that applies those styles (works whether the plugin is sourced before or after)
+prompt_hl_code() {
+  local line k v
+  echo "# what you type: highlighting + autosuggestion color for theme '$1'"
+  echo "typeset -gA ZSH_HIGHLIGHT_STYLES"
+  echo "ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)"
+  while IFS= read -r line; do
+    k="${line%%=*}"; v="${line#*=}"
+    if [ "$k" = ghost ]; then echo "ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='$v'"
+    else echo "ZSH_HIGHLIGHT_STYLES[$k]='$v'"; fi
+  done < <(prompt_hl_styles "$1")
+}
+
+# The same styles as prompt escapes, for the preview: rf_hl_esc <style>  e.g. "fg=231,bold" → %F{231}%B
+rf_hl_esc() {
+  local out="" part IFS=,
+  for part in $1; do
+    case "$part" in fg=*) out+="%F{${part#fg=}}" ;; bg=*) out+="%K{${part#bg=}}" ;; bold) out+="%B" ;; underline) out+="%U" ;; esac
+  done
+  printf '%s' "$out"
+}
+# A typed command line in the theme's highlight colors (prompt escapes): idle = a command with its
+# autosuggestion shadow; busy = sudo + a typo + flags + an existing path + a pipe into a second command.
+prompt_hl_sample() {
+  declare -A H=(); local line
+  while IFS= read -r line; do H[${line%%=*}]="${line#*=}"; done < <(prompt_hl_styles "$1")
+  local R='%f%k%b%u' hc ho hp hq hg hs hpre hbad
+  hc="$(rf_hl_esc "${H[command]}")";   ho="$(rf_hl_esc "${H[single-hyphen-option]}")"
+  hp="$(rf_hl_esc "${H[path]}")";      hq="$(rf_hl_esc "${H[single-quoted-argument]}")"
+  hg="$(rf_hl_esc "${H[ghost]}")";     hs="$(rf_hl_esc "${H[commandseparator]}")"
+  hpre="$(rf_hl_esc "${H[precommand]}")"; hbad="$(rf_hl_esc "${H[unknown-token]}")"
+  if [ "${2:-idle}" = busy ]; then
+    printf '%s' "${hpre}sudo${R} ${hbad}nmapp${R} ${ho}-sV${R} ${ho}-iL${R} ${hp}/etc/hosts${R} ${hs}|${R} ${hc}grep${R} ${ho}-i${R} ${hq}'dc01'${R}"
+  else
+    printf '%s' "${hc}nxc${R} smb 10.129.2.5 ${ho}-u${R} ${hq}'svc_sql'${R}${hg} -p 'Summer2026!' --shares${R}"
+  fi
+}
+
+# prompt_code <style> <theme>  — the zsh code for one style in one theme
+prompt_code() {
+  local style="$1" theme="$2" c
+  read -r -a c <<<"${PROMPT_THEME_COLORS[$theme]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  cat <<EOF
+# style: $style · theme: $theme   (change with: ./$APP_CMD shell)
+# Debian/Parrot's default ~/.zshrc runs 'promptinit; prompt adam1', whose precmd hook would
+# overwrite PROMPT before every render — 'prompt off' removes it (no-op on Kali).
+autoload -Uz promptinit && promptinit
+prompt off 2>/dev/null
+setopt PROMPT_SUBST
+export VIRTUAL_ENV_DISABLE_PROMPT=1   # the prompt shows the venv itself; avoid "(venv)" twice
+typeset -g RF_FR='${c[0]}' RF_US='${c[1]}' RF_HO='${c[2]}' RF_PA='${c[3]}' RF_AC='${c[4]}' RF_SY='${c[5]}' RF_ER='${c[6]}'
+typeset -g RF_ABG='${c[7]}' RF_AFG='${c[8]}' RF_BBG='${c[9]}'
+RPROMPT=''
+rf_venv() { [[ -n \${VIRTUAL_ENV:-} ]] && print -rn -- "\${VIRTUAL_ENV:t}"; }
+# first IPv4 of tun0 (OpenVPN) or the first wg*/tun* interface — empty when no VPN is up
+rf_tunip() {
+  [[ -n \${RF_FAKE_TUN:-} ]] && { print -rn -- "\$RF_FAKE_TUN"; return; }
+  local a; a=\$(ip -4 -o addr show 2>/dev/null | awk '\$2 ~ /^(tun|wg)/ {split(\$4, s, "/"); print s[1]; exit}')
+  print -rn -- "\$a"
+}
+EOF
+  prompt_hl_code "$theme"
+  case "$style" in
+    classic) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "─%F{$RF_AC}%B$v%b%F{$RF_FR}─" || print -rn -- "──"; }
+PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]
+%F{$RF_FR}└─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    exegol) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}($v)%f "; }
+PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %F{$RF_HO}%B%m%b%f $(rf_seg_venv)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    hud) cat <<'EOF'
+settarget()   { export TARGET="$1"; }
+unsettarget() { unset TARGET; }
+rf_seg_hud() {
+  local s="" t v; t=$(rf_tunip); v=$(rf_venv)
+  [[ -n $t ]] && s+="─[%F{$RF_US}vpn $t%F{$RF_FR}]"
+  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget $TARGET%b%F{$RF_FR}]"
+  [[ -n $v ]] && s+="─[%F{$RF_AC}$v%F{$RF_FR}]"
+  print -rn -- "$s"
+}
+PROMPT='%F{$RF_FR}┌─[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]$(rf_seg_hud)
+%F{$RF_FR}└─(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})─[%F{$RF_PA}%~%F{$RF_FR}]%(?..─[%F{$RF_ER}✘ %?%F{$RF_FR}])─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+EOF
+    ;;
+    minimal) cat <<'EOF'
+rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}$v%f "; }
+PROMPT='$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
+RPROMPT='%(?..%F{$RF_ER}✘ %? %f)%F{$RF_FR}%m %F{$RF_AC}%D{%H:%M}%f'
+EOF
+    ;;
+    powerline) cat <<'EOF'
+# segments: user💀host │ path │ venv │ ✘ status — each separator takes the previous segment's color
+rf_powerline() {
+  local rc=$? out="" prev="" v; v=$(rf_venv)
+  rf_pl() {  # bg fg text
+    [[ -n $prev ]] && out+="%K{$1}%F{$prev}"
+    out+="%K{$1}%F{$2} $3 "; prev=$1
+  }
+  rf_pl "$RF_ABG" "$RF_AFG" "%B%n💀%m%b"
+  rf_pl "$RF_BBG" "$RF_PA" "%B%~%b"
+  [[ -n $v ]] && rf_pl "$RF_AC" 16 "%B$v%b"
+  (( rc )) && rf_pl "$RF_ER" 231 "%B✘ $rc%b"
+  print -rn -- "$out%k%F{$prev}%f"
+}
+PROMPT='$(rf_powerline)
+%(?.%F{$RF_US}.%F{$RF_ER})%B%(#.#.❯)%b%f '
+EOF
+    ;;
+    starship) cat <<'EOF'
+command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"
+EOF
+    ;;
+  esac
+}
+
+# prompt_render <style> <theme> <scenario>  — the prompt as your terminal will draw it
+#   scenarios: idle (nothing special) · busy (venv active, last command failed, VPN up, target set)
+declare -A _RF_PREVIEW=()
+prompt_render() {
+  local style="$1" theme="$2" scen="${3:-idle}" key="$1|$2|${3:-idle}|${STARSHIP_PRESET}" out code
+  [ -n "${_RF_PREVIEW[$key]:-}" ] && { printf '%s' "${_RF_PREVIEW[$key]}"; return; }
+  if [ "$style" = starship ]; then
+    out="$(starship_render "$scen" "$theme")"
+    command -v zsh >/dev/null 2>&1 && command -v starship >/dev/null 2>&1 && out+="$(RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c 'print -nP -- "$RF_SAMPLE"' 2>/dev/null)"
+  elif ! command -v zsh >/dev/null 2>&1; then
+    out="(zsh isn't installed yet — it is installed when you apply)"
+  else
+    code="$(prompt_code "$style" "$theme")"
+    out="$(cd "$HOME" 2>/dev/null && TERM=xterm-256color RF_CODE="$code" RF_SCEN="$scen" RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c '
+      emulate -L zsh; eval "$RF_CODE"
+      local rc=0 l r
+      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
+      l=$( (exit $rc); print -P -- "$PROMPT"); r=$( (exit $rc); print -P -- "$RPROMPT")
+      l+=$(print -nP -- "$RF_SAMPLE")
+      [[ -n $RPROMPT ]] && l+="   ${r}"
+      print -r -- "$l"' 2>/dev/null)"
+  fi
+  _RF_PREVIEW[$key]="$out"
+  printf '%s' "$out"
+}
+
+# A Starship config in the colors of a RedForge theme: two lines, user💀host │ path │ git │ venv │ duration │ ✘ status … time
+starship_theme_toml() {
+  local c; read -r -a c <<<"${PROMPT_THEME_COLORS[${1:-kali-red}]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  local fr="${c[0]}" us="${c[1]}" pa="${c[3]}" ac="${c[4]}" er="${c[6]}" abg="${c[7]}" afg="${c[8]}" bbg="${c[9]}"
+  cat <<EOF
+# RedForge theme '${1:-kali-red}' for Starship — regenerate with: ./${APP_CMD} shell
+add_newline = true
+format = """
+[ ](bg:$abg)\$username[💀](bold fg:$afg bg:$abg)\$hostname[](fg:$abg bg:$bbg)\$directory[](fg:$bbg)\
+\$git_branch\$git_status\$python\$cmd_duration\$status\$fill\$time
+\$character"""
+
+[username]
+show_always = true
+style_user = "bold fg:$afg bg:$abg"
+style_root = "bold fg:231 bg:196"
+format = "[\$user](\$style)"
+
+[hostname]
+ssh_only = false
+style = "bold fg:$afg bg:$abg"
+format = "[\$hostname ](\$style)"
+
+[directory]
+style = "bold fg:$pa bg:$bbg"
+format = "[ \$path ](\$style)[\$read_only](bold fg:$er bg:$bbg)"
+truncation_length = 4
+truncation_symbol = "…/"
+read_only = "🔒 "
+
+[git_branch]
+symbol = "⎇ "
+style = "bold fg:$ac"
+format = " [\$symbol\$branch](\$style)"
+
+[git_status]
+style = "bold fg:$er"
+format = "[ \$all_status\$ahead_behind](\$style)"
+
+[python]
+style = "bold fg:$ac"
+format = " [(\$virtualenv)](\$style)"
+detect_extensions = []
+detect_files = []
+
+[cmd_duration]
+min_time = 2000
+style = "fg:$ac"
+format = " [⏱ \$duration](\$style)"
+
+[status]
+disabled = false
+style = "bold fg:$er"
+format = " [✘ \$status](\$style)"
+
+[fill]
+symbol = " "
+
+[time]
+disabled = false
+time_format = "%H:%M:%S"
+style = "fg:$fr"
+format = "[\$time](\$style)"
+
+[character]
+success_symbol = "[❯](bold fg:$us)"
+error_symbol = "[❯](bold fg:$er)"
+EOF
+}
+
+# starship_config <preset> <theme>  — the config text for a preset ("redforge" = from the theme)
+starship_config() {
+  if [ "$1" = redforge ]; then starship_theme_toml "$2"; else starship preset "$1" 2>/dev/null; fi
+}
+
+starship_render() {
+  local scen="$1" theme="${2:-$PROMPT_THEME}" tmp out
+  if ! command -v starship >/dev/null 2>&1; then
+    echo "(Starship isn't installed — RedForge offers to install it so this preview can be drawn)"; return
+  fi
+  tmp="$(mktemp)"
+  starship_config "$STARSHIP_PRESET" "$theme" > "$tmp"
+  if [ "$scen" = busy ]; then
+    mkdir -p /tmp/engagements/acme 2>/dev/null
+    out="$(cd /tmp/engagements/acme && VIRTUAL_ENV="$HOME/.venv" STARSHIP_CONFIG="$tmp" STARSHIP_SHELL="" starship prompt --status 1 --cmd-duration 4200 --terminal-width 100 2>/dev/null)"
+  else
+    out="$(cd "$HOME" && STARSHIP_CONFIG="$tmp" STARSHIP_SHELL="" starship prompt --status 0 --terminal-width 100 2>/dev/null)"
+  fi
+  rm -f "$tmp"
+  printf '%s' "$out" | sed '/^[[:space:]]*$/d'
+}
+
+# Starship and the Powerline/Nerd glyph fonts are needed to SEE those styles; offer them (apt).
+# Asked even in --dry-run: installing them doesn't touch ~/.zshrc. Returns 1 if still missing.
+rf_font_has() { command -v fc-list >/dev/null 2>&1 && [ -n "$(fc-list ":charset=$1" 2>/dev/null | head -1)" ]; }
+rf_has_glyph_font() { rf_font_has e0b0; }   # Powerline arrows
+rf_has_nerd_font()  { rf_font_has e606; }   # a Nerd-only glyph (Seti-UI); Font Awesome or Material Icons alone do not count
+shell_preview_deps() {  # <starship|powerline>
+  local need=() a
+  [ "$1" = starship ] && ! command -v starship >/dev/null 2>&1 && need+=(starship)
+  rf_has_glyph_font || need+=(fonts-powerline)
+  [ "$1" = starship ] && ! rf_has_nerd_font && need+=(fonts-nerd-symbols)
+  [ "${#need[@]}" -gt 0 ] || return 0
+  if [ "${ASSUME_YES:-false}" != true ]; then
+    [ -t 0 ] || { note "To preview this style install: sudo apt install ${need[*]}"; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} To show ${1^} properly, install ${need[*]} (apt; your ~/.zshrc is not changed)? [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && return 1
+  fi
+  local DRY_RUN=false
+  tc_apt_need "${need[@]}"
+  fc-cache -f >/dev/null 2>&1 || true
+  [ "$1" != starship ] || command -v starship >/dev/null 2>&1
+}
+
+# The picker header runs in a subshell, so fill the preview cache first (keeps ↑↓ instant)
+prompt_warm() {  # <style|theme|starship> <values...>
+  local kind="$1" v; shift
+  for v in "$@"; do
+    case "$kind" in
+      style)    prompt_render "$v" "$PROMPT_THEME" idle >/dev/null; prompt_render "$v" "$PROMPT_THEME" busy >/dev/null ;;
+      theme)    prompt_render "$PROMPT_STYLE" "$v" idle >/dev/null; prompt_render "$PROMPT_STYLE" "$v" busy >/dev/null ;;
+      starship) STARSHIP_PRESET="${v%%:*}"; prompt_render starship "${v#*:}" idle >/dev/null; prompt_render starship "${v#*:}" busy >/dev/null ;;
+    esac
+  done
+}
+
+# Header for the pickers: a framed live preview of the highlighted choice
+_RF_PV_STYLE=""; _RF_PV_THEME=""
+ui_header_prompt_preview() {
+  local style="$_RF_PV_STYLE" theme="$_RF_PV_THEME" v="${UI_VAL[$UI_CUR]:-}"
+  case "$UI_PICKER" in
+    style)    style="$v" ;;
+    theme)    theme="$v" ;;
+    starship) STARSHIP_PRESET="${v%%:*}"; theme="${v#*:}" ;;
+  esac
+  echo -e "${BRAND}${BOLD}  ▌ ${APP_NAME^^}${NC}  ${DIM}shell prompt — live preview${NC}"
+  echo -e "  ${DIM}┌─ normal ────────────────────────────────────────────────────────────${NC}"
+  prompt_render "$style" "$theme" idle | sed 's/^/  │ /'; echo
+  echo -e "  ${DIM}├─ venv active · last command failed · VPN up · target set ─────────────${NC}"
+  prompt_render "$style" "$theme" busy | sed 's/^/  │ /'; echo
+  echo -e "  ${DIM}└─────────────────────────────────────────────────────────────────────${NC}"
+}
+
+shell_extras_code() {
+  local e
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      helpers) cat <<'EOF'
+# pentest helpers
+myip()  { ip -4 -o addr show | awk '$2 != "lo" {split($4, s, "/"); printf "%-10s %s\n", $2, s[1]}'; }
+tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
+settarget()   { export TARGET="$1"; echo "TARGET=$TARGET"; }
+unsettarget() { unset TARGET; }
+serve()  { local p="${1:-8000}"; echo "serving $PWD on http://$(tunip || hostname -I | awk '{print $1}'):$p/"; python3 -m http.server "$p"; }
+listen() { local p="${1:-4444}"; if command -v rlwrap >/dev/null; then rlwrap -cAr nc -lvnp "$p"; else nc -lvnp "$p"; fi; }
+EOF
+      ;;
+      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
+      eza) cat <<'EOF'
+if command -v eza >/dev/null; then
+  alias ls='eza --group-directories-first'
+  alias ll='eza -l --group-directories-first --git --time-style=long-iso'
+  alias la='eza -la --group-directories-first --git --time-style=long-iso'
+  alias lt='eza --tree --level=2'
+fi
+(( $+commands[batcat] && ! $+commands[bat] )) && alias bat='batcat'   # Debian names it batcat
+EOF
+      ;;
+      atuin) echo 'command -v atuin >/dev/null && eval "$(atuin init zsh --disable-up-arrow)"' ;;
+    esac
+  done
+}
+
+# Remove any managed prompt/history block, current or legacy (older script names wrote
+# pimpmypentest-* / pentestkit-* markers), so a new choice never stacks on an old one.
+shell_strip_legacy() {
+  local f="$1" p n
+  for p in pimpmypentest pentestkit redforge; do
+    for n in exegol-prompt prompt history-tuning extras; do
+      grep -qF "# ${p}-${n}-start" "$f" && sed -i "\|# ${p}-${n}-start|,\|# ${p}-${n}-end|d" "$f"
+    done
+  done
+  return 0
+}
+shell_has_legacy() { grep -qE '^# (pimpmypentest|pentestkit)-[a-z-]+-start' "$1" 2>/dev/null; }
+
+# Turn off extras whose tool didn't get installed, so the summary, ~/.zshrc and shell.conf only
+# list what really works (atuin, for one, comes and goes in Kali's repos).
+shell_drop_missing_extras() {
+  [ "$DRY_RUN" = true ] && return 0
+  local e keep=""
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      zoxide|eza|atuin)
+        if ! command -v "$e" >/dev/null 2>&1; then
+          if apt_available "$e"; then warn "$e didn't install — skipping that extra. Try again with: ./${APP_CMD} shell"
+          else warn "$e isn't available in this distro's apt repos — skipping that extra."; fi
+          continue
+        fi ;;
+    esac
+    keep+="${keep:+ }$e"
+  done
+  SHELL_EXTRAS_ON="$keep"
+}
+
+# Install whatever the chosen style and extras need (apt; Starship from apt when the distro has it)
+shell_need_packages() {
+  local e pk=()
+  for e in $SHELL_EXTRAS_ON; do read -ra _x <<<"${SHELL_EXTRA_PKGS[$e]:-}"; pk+=("${_x[@]}"); done
+  [ "$PROMPT_STYLE" = starship ] && pk+=(starship)
+  case "$PROMPT_STYLE" in starship|powerline) rf_has_glyph_font || pk+=(fonts-powerline) ;; esac
+  [ "$PROMPT_STYLE" = starship ] && [ "$STARSHIP_PRESET" != redforge ] && ! rf_has_nerd_font && pk+=(fonts-nerd-symbols)
+  [ "${#pk[@]}" -gt 0 ] || return 0
+  tc_apt_need "${pk[@]}"
+  shell_drop_missing_extras
+  if [ "$PROMPT_STYLE" = starship ] && ! command -v starship >/dev/null 2>&1 && [ "$DRY_RUN" != true ]; then
+    warn "Starship isn't in this distro's apt repos — keeping the Classic prompt instead."
+    PROMPT_STYLE=classic
+  fi
+}
+
+starship_label() { [ "$STARSHIP_PRESET" = redforge ] && echo "theme ${PROMPT_THEME}" || echo "preset ${STARSHIP_PRESET}"; }
+
+# Write the prompt (+ extras + starship preset) into ~/.zshrc. Assumes preflight_shell already ran.
+shell_apply_prompt() {
+  local zshrc="$HOME/.zshrc"
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would write prompt style '${PROMPT_STYLE}'$([ "$PROMPT_STYLE" = starship ] && echo " ($(starship_label))" || echo " in theme '${PROMPT_THEME}'") and extras [${SHELL_EXTRAS_ON:-none}] to ~/.zshrc (backup first; old prompt blocks removed)"
+    return 0
+  fi
+  [ -f "$zshrc" ] || touch "$zshrc"
+  # zsh -n wrongly rejects some valid lines (e.g. one starting with "! cmd"), so only treat a
+  # parse failure as ours if the file parsed before this change.
+  local parsed_before=false
+  zsh -n "$zshrc" >/dev/null 2>&1 && parsed_before=true
+  shell_has_legacy "$zshrc" && info "Replacing prompt/history blocks written by an older version of this script"
+  shell_strip_legacy "$zshrc"
+  if [ "$PROMPT_STYLE" = starship ] && command -v starship >/dev/null 2>&1; then
+    mkdir -p "$HOME/.config"
+    [ -f "$HOME/.config/starship.toml" ] && cp -p "$HOME/.config/starship.toml" "$HOME/.config/starship.toml.bak.$(date +%s)"
+    if starship_config "$STARSHIP_PRESET" "$PROMPT_THEME" > "$HOME/.config/starship.toml.new" && [ -s "$HOME/.config/starship.toml.new" ]; then
+      mv -f "$HOME/.config/starship.toml.new" "$HOME/.config/starship.toml"
+      info "Starship config ($(starship_label)) → ~/.config/starship.toml"
+    else
+      rm -f "$HOME/.config/starship.toml.new"; warn "Couldn't generate the Starship config for '${STARSHIP_PRESET}'."
+    fi
+  fi
+  { echo ""; echo "# redforge-history-tuning-start"; shell_history_code; echo "# redforge-history-tuning-end"; } >> "$zshrc"
+  { echo ""; echo "# redforge-prompt-start"; prompt_code "$PROMPT_STYLE" "$PROMPT_THEME"; echo "# redforge-prompt-end"; } >> "$zshrc"
+  if [ -n "$SHELL_EXTRAS_ON" ]; then
+    { echo ""; echo "# redforge-extras-start"; shell_extras_code; echo "# redforge-extras-end"; } >> "$zshrc"
+  fi
+  shell_conf_save
+  info "Prompt: ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")$([ -n "$SHELL_EXTRAS_ON" ] && echo " · extras: ${SHELL_EXTRAS_ON}")"
+  # a syntax error here would break every new terminal — check before leaving
+  local perr
+  if ! perr="$(zsh -n "$zshrc" 2>&1)"; then
+    if [ "$parsed_before" != true ]; then
+      warn "zsh -n already reported a problem in ~/.zshrc before this change (not from RedForge) — left as is:"
+      printf '%s\n' "$perr" | head -3 | sed 's/^/      /'
+      return 0
+    fi
+    error "$HOME/.zshrc doesn't parse after the change — restoring the backup."
+    printf '%s\n' "$perr" | head -5 | sed 's/^/      /'
+    cp -p "$zshrc" "${zshrc}.failed" 2>/dev/null && note "The version that failed is kept as ~/.zshrc.failed"
+    cmd_shell_restore_latest
+    return 1
+  fi
+}
+
+shell_history_code() { cat <<'EOF'
+HISTFILE="$HOME/.zsh_history"
+HISTSIZE=50000
+SAVEHIST=50000
+setopt EXTENDED_HISTORY       # store timestamps
+setopt INC_APPEND_HISTORY     # write to history file immediately, not just on shell exit
+setopt SHARE_HISTORY          # share history across all open terminal sessions
+setopt HIST_IGNORE_ALL_DUPS   # a re-run command moves to the end instead of duplicating
+setopt HIST_FIND_NO_DUPS      # skip duplicates when searching (Ctrl+R)
+setopt HIST_REDUCE_BLANKS     # trim extra whitespace before saving
+setopt HIST_FCNTL_LOCK        # proper file locking, so parallel shells don't corrupt the file
+setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (quick throwaway commands)
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+EOF
+}
+
+cmd_shell_restore_latest() {
+  local b; b="$(find "$HOME" -maxdepth 1 -name ".zshrc.bak.*" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
+  [ -n "$b" ] && cp -p "$b" "$HOME/.zshrc" && warn "Restored ~/.zshrc from $(basename "$b")."
+}
+
+# ── terminal background (QTerminal, Kali's default terminal) ─────────────────────────
+# Kali ships QTerminal with the Kali-Dark scheme: a grey-blue background at 95% opacity plus 5%
+# terminal transparency, so the wallpaper shows through. RedForge can swap it for a solid dark
+# background tinted to each prompt theme (RedForge-<Theme>), pure black, and choose how
+# see-through it is — or put Kali's back. Schemes go next to QTerminal's own (needs sudo).
+# The 16-color palette is the same readable set for every theme (the stock dark blue is hard to
+# read on near-black). QTerminal saves its settings when it closes, so while it's open the change
+# is queued and written the moment the last QTerminal window closes.
+QTERM_SCHEME_NAME="RedForge-Matrix"   # kept: the name earlier versions installed for matrix
+QTERM_INI="$HOME/.config/qterminal.org/qterminal.ini"
+TERM_PREV="$HOME/.config/redforge/terminal.prev"
+TERM_PIDF="$HOME/.config/redforge/qterminal-pending.pid"
+declare -A TERM_BG=( [kali-red]="22,10,12" [red-team]="20,6,8" [blood]="16,4,4" [matrix]="0,0,0"
+  [blue-team]="6,12,26" [purple-team]="16,8,26" [cyberpunk]="14,4,24" [ghost]="14,14,16"
+  [dracula]="40,42,54" [tokyo-night]="26,27,38" [black]="0,0,0" )
+declare -A TERM_FG=( [kali-red]="230,230,230" [red-team]="235,230,230" [blood]="235,225,225" [matrix]="200,240,200"
+  [blue-team]="220,230,245" [purple-team]="230,225,245" [cyberpunk]="235,235,255" [ghost]="225,225,225"
+  [dracula]="248,248,242" [tokyo-night]="192,202,245" [black]="220,220,220" )
+qterm_scheme_dir() { local d; for d in /usr/share/qtermwidget6/color-schemes /usr/share/qtermwidget5/color-schemes; do [ -d "$d" ] && { echo "$d"; return 0; }; done; return 1; }
+term_scheme_name() {  # theme|black → RedForge-<Name>
+  case "$1" in matrix) echo "$QTERM_SCHEME_NAME" ;; *) echo "RedForge-$(sed -E 's/(^|-)([a-z])/\1\u\2/g' <<<"$1")" ;; esac
+}
+qterm_scheme_text() {  # theme|black
+  local bg="${TERM_BG[$1]}" fg="${TERM_FG[$1]}" c0i="110,110,110" n
+  [ "$1" = matrix ] && c0i="100,110,100"
+  n="$(term_scheme_name "$1")"; n="${n#RedForge-}"
+  printf '[General]\nDescription=RedForge %s\nBlur=false\nOpacity=1\n\n' "${n//-/ }"
+  printf '[Background]\nColor=%s\n\n[BackgroundIntense]\nColor=%s\n\n' "$bg" "$bg"
+  printf '[Foreground]\nColor=%s\n\n[ForegroundIntense]\nColor=235,255,235\n\n' "$fg"
+  printf '[Color0]\nColor=0,0,0\n\n[Color0Intense]\nColor=%s\n\n' "$c0i"
+  printf '[Color%s]\nColor=%s\n\n[Color%sIntense]\nColor=%s\n\n' \
+    1 255,60,60 1 255,100,100   2 0,215,0 2 0,255,70     3 255,215,0 3 255,255,95 \
+    4 80,150,255 4 120,180,255  5 215,95,215 5 255,135,255 6 0,215,215 6 95,255,255
+  printf '[Color7]\nColor=208,208,208\n\n[Color7Intense]\nColor=255,255,255\n'
+}
+qterm_matrix_scheme() { qterm_scheme_text matrix; }
+qterm_ini_get() { [ -f "$QTERM_INI" ] && awk -F= -v k="$1" '/^\[/{g=($0=="[General]")} g&&$1==k{sub(/^[^=]*=/,"");print;exit}' "$QTERM_INI"; }
+qterm_ini_set() {  # file key value — inside [General]; added after the header when missing
+  local t; t="$(mktemp)" || return 1
+  awk -v k="$2" -v v="$3" '
+    /^\[/ { if (g && !done) { print k "=" v; done=1 } g=($0=="[General]") }
+    g && index($0, k "=")==1 { if (!done) print k "=" v; done=1; next }
+    { print }
+    END { if (!done) { if (!seen) print "[General]"; print k "=" v } }
+    /^\[General\]$/ { seen=1 }' "$1" > "$t" && cat "$t" > "$1"
+  rm -f "$t"
+}
+term_install_scheme() {  # theme|black — writes the .colorscheme file (sudo) unless it's current
+  local dir file
+  dir="$(qterm_scheme_dir)" || { warn "QTerminal's color-scheme folder wasn't found — set the background in QTerminal's preferences."; return 1; }
+  file="$dir/$(term_scheme_name "$1").colorscheme"
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would install the $(term_scheme_name "$1") QTerminal scheme (background ${TERM_BG[$1]}) to $file"; return 0; fi
+  cmp -s <(qterm_scheme_text "$1") "$file" 2>/dev/null && return 0
+  ensure_sudo
+  if qterm_scheme_text "$1" | sudo tee "$file" >/dev/null 2>&1; then
+    info "QTerminal color scheme '$(term_scheme_name "$1")' installed"
+  else
+    warn "Couldn't install the $(term_scheme_name "$1") QTerminal scheme (needs sudo)."; return 1
+  fi
+}
+term_set() {  # scheme transparency — switch QTerminal now, or as soon as it closes
+  local sc="$1" tr="$2" cs ct
+  [ -f "$QTERM_INI" ] || [ "$DRY_RUN" = true ] || { mkdir -p "$(dirname "$QTERM_INI")"; printf '[General]\n' > "$QTERM_INI"; }
+  cs="$(qterm_ini_get colorScheme)"; ct="$(qterm_ini_get TerminalTransparency)"
+  if [ "$cs" = "$sc" ] && [ "${ct:-0}" = "$tr" ] && [ ! -f "$TERM_PIDF" ]; then info "QTerminal already uses $sc at ${tr}% transparency."; return 0; fi
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would set QTerminal: colorScheme=$sc, TerminalTransparency=$tr (backup of qterminal.ini first)"; return 0; fi
+  mkdir -p "$(dirname "$TERM_PREV")"
+  [ -s "$TERM_PREV" ] || [[ "${cs:-}" == RedForge-* ]] || printf 'colorScheme=%s\nTerminalTransparency=%s\n' "${cs:-Kali-Dark}" "${ct:-5}" > "$TERM_PREV"
+  [ -f "$TERM_PIDF" ] && { kill "$(cat "$TERM_PIDF")" 2>/dev/null; rm -f "$TERM_PIDF"; }
+  if pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; then
+    # a running QTerminal writes its settings back when it closes — write ours right after that
+    setsid -f bash -c "$(declare -f qterm_ini_set)"'
+      echo $$ > "$1"
+      while pgrep -u "$(id -u)" -x qterminal >/dev/null 2>&1; do sleep 1; done
+      sleep 1; cp -p "$2" "$2.bak.$(date +%s)"
+      qterm_ini_set "$2" colorScheme "$3"; qterm_ini_set "$2" TerminalTransparency "$4"
+      rm -f "$1"' _ "$TERM_PIDF" "$QTERM_INI" "$sc" "$tr" >/dev/null 2>&1 </dev/null
+    info "Saved: QTerminal switches to $sc (${tr}% transparency) when you close every QTerminal window."
+    note "Close all QTerminal windows and open a new one to see it. Want it right now in this window?"
+    note "Right-click → Preferences → Appearance → Color scheme: $sc · Terminal transparency: ${tr}%"
+  else
+    cp -p "$QTERM_INI" "${QTERM_INI}.bak.$(date +%s)"
+    qterm_ini_set "$QTERM_INI" colorScheme "$sc"; qterm_ini_set "$QTERM_INI" TerminalTransparency "$tr"
+    info "QTerminal set to $sc, ${tr}% transparency (previous settings backed up next to qterminal.ini)"
+  fi
+}
+cmd_terminal() {  # [theme|black|kali|<theme>] [--transparency 0-100]
+  local what=theme tr="" a key
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --transparency|-t) [[ "${1:-}" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { error "--transparency takes 0-100 (0 = solid)."; return 1; }; tr="$1"; shift ;;
+      theme|black|kali|default) what="$a" ;;
+      *) [ -n "${TERM_BG[$a]:-}" ] || { error "Usage: ./${APP_CMD} terminal [theme|black|kali|<theme>] [--transparency 0-100]   themes: ${PROMPT_THEMES[*]}"; return 1; }; what="$a" ;;
+    esac
+  done
+  command -v qterminal >/dev/null 2>&1 || { warn "QTerminal isn't installed — this sets QTerminal's background (Kali's default terminal). Other terminals: use their preferences."; return 1; }
+  case "$what" in
+    kali|default)
+      section "Terminal background — Kali default"
+      local sc=Kali-Dark t=5
+      [ -s "$TERM_PREV" ] && { sc="$(sed -n 's/^colorScheme=//p' "$TERM_PREV")"; t="$(sed -n 's/^TerminalTransparency=//p' "$TERM_PREV")"; }
+      term_set "${sc:-Kali-Dark}" "${tr:-${t:-5}}" && { [ "$DRY_RUN" = true ] || rm -f "$TERM_PREV"; }
+      return ;;
+    theme) shell_conf_load; key="${PROMPT_THEME:-kali-red}" ;;
+    *) key="$what" ;;
+  esac
+  section "Terminal background — $(term_scheme_name "$key")"
+  echo -e "  ${DIM}Background${NC}  rgb(${TERM_BG[$key]})   ${DIM}Text${NC}  rgb(${TERM_FG[$key]})   ${DIM}Transparency${NC}  ${tr:-0}%"
+  term_install_scheme "$key" || return 1
+  term_set "$(term_scheme_name "$key")" "${tr:-0}"
+}
+shell_terminal_scheme() {  # after 'shell': keep a RedForge terminal background in step with the theme
+  local cur tr
+  command -v qterminal >/dev/null 2>&1 || { [ "$PROMPT_THEME" = matrix ] && note "Matrix looks best on a pure black terminal background — set it in your terminal's preferences."; return 0; }
+  cur="$(qterm_ini_get colorScheme)"; tr="$(qterm_ini_get TerminalTransparency)"
+  if [[ "$cur" == RedForge-* && "$cur" != RedForge-Black ]]; then
+    term_install_scheme "$PROMPT_THEME" && term_set "$(term_scheme_name "$PROMPT_THEME")" "${tr:-0}"
+  elif [ "$PROMPT_THEME" = matrix ] && [ "$cur" != RedForge-Black ]; then
+    term_install_scheme matrix && term_set "$QTERM_SCHEME_NAME" 0
+  else
+    note "Terminal background: match it to the '$PROMPT_THEME' theme with ./${APP_CMD} terminal (menu: Terminal background)."
+  fi
+}
+term_menu_ui() {
+  local start="" v t cur tr
+  while true; do
+    shell_conf_load; cur="$(qterm_ini_get colorScheme)"; tr="$(qterm_ini_get TerminalTransparency)"
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="Terminal background — now ${cur:-default} · ${tr:-0}% see-through"
+    ui_head "BACKGROUND"
+    ui_item "Match my shell theme" theme "A solid dark background tinted to your prompt theme ('${PROMPT_THEME}'), with readable colors. Changes again automatically when you pick another theme in 'Shell'." "$PROMPT_THEME" "$DIM"
+    ui_item "Pure black" black "Solid black behind the text — highest contrast, nothing shows through." "" ""
+    ui_item "Kali default (see-through grey)" kali "Back to what you had before RedForge changed it (Kali-Dark, 5% transparency)." "" ""
+    ui_head "ANY THEME'S TINT"
+    for t in "${PROMPT_THEMES[@]}"; do
+      ui_item "$t" "$t" "Background rgb(${TERM_BG[$t]}), text rgb(${TERM_FG[$t]})." "$([ "$cur" = "$(term_scheme_name "$t")" ] && echo current)" "$GREEN"
+    done
+    ui_item "Back" back "" "" ""
+    UI_HINT="↑↓ move · enter choose · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; v="${UI_VAL[$UI_PICK]}"
+    case "$v" in
+      back) return 0 ;;
+      kali) clear 2>/dev/null || true; cmd_terminal kali; pauseenter ;;
+      *) term_pick_transparency || continue
+         clear 2>/dev/null || true; cmd_terminal "$v" --transparency "$WP_ANS"; pauseenter ;;
+    esac
+  done
+}
+term_pick_transparency() {  # sets WP_ANS to 0/10/20/35
+  local o n l d
+  ui_reset; UI_HDRFN=ui_header_main; UI_TITLE="How see-through?"
+  ui_head "TRANSPARENCY"
+  for o in "0|Solid|Nothing shows through — easiest to read." "10|Slightly see-through|A hint of the wallpaper behind the text." "20|See-through|The wallpaper is clearly visible." "35|Very see-through|Mostly wallpaper — harder to read."; do
+    IFS='|' read -r n l d <<<"$o"
+    ui_item "$l" "$n" "$d" "$n%" "$DIM"
+  done
+  UI_HINT="↑↓ move · enter choose · esc back"; UI_START=""
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  WP_ANS="${UI_VAL[$UI_PICK]}"
+}
+
+# ── pickers (arrow keys) ───────────────────────────────────────────
+UI_PICKER=""
+# shell_pick_style / _theme / _starship / _extras — each returns 1 on Esc
+shell_pick_style() {
+  local s i=0 start=0
+  prompt_warm style "${PROMPT_STYLES[@]}"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/3  Prompt style"
+  _RF_PV_THEME="$PROMPT_THEME"
+  for s in "${PROMPT_STYLES[@]}"; do
+    [ "$s" = "$PROMPT_STYLE" ] && start=$i
+    ui_item "${PROMPT_STYLE_LABEL[$s]}" "$s" "${PROMPT_STYLE_DESC[$s]}" "$([ "$s" = "$PROMPT_STYLE" ] && echo "current")" "$GREEN"
+    i=$((i + 1))
+  done
+  UI_HINT="↑↓ preview · enter choose · esc cancel"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  PROMPT_STYLE="${UI_VAL[$UI_PICK]}"
+}
+shell_pick_theme() {
+  local t i=0 start=0
+  prompt_warm theme "${PROMPT_THEMES[@]}"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/3  Color theme for '${PROMPT_STYLE}'"
+  _RF_PV_STYLE="$PROMPT_STYLE"
+  for t in "${PROMPT_THEMES[@]}"; do
+    [ "$t" = "$PROMPT_THEME" ] && start=$i
+    ui_item "$t" "$t" "${PROMPT_THEME_DESC[$t]}" "$([ "$t" = "$PROMPT_THEME" ] && echo "current")" "$GREEN"
+    i=$((i + 1))
+  done
+  UI_HINT="↑↓ preview · enter choose · esc back"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  PROMPT_THEME="${UI_VAL[$UI_PICK]}"
+}
+shell_pick_starship() {
+  local p t i=0 start=0 keep="$STARSHIP_PRESET" vals=()
+  for t in "${PROMPT_THEMES[@]}"; do vals+=("redforge:$t"); done
+  for p in "${STARSHIP_PRESETS[@]}"; do [ "$p" = redforge ] || vals+=("$p:$PROMPT_THEME"); done
+  prompt_warm starship "${vals[@]}"; STARSHIP_PRESET="$keep"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/3  Starship look"
+  _RF_PV_STYLE=starship
+  ui_head "RedForge color themes"
+  for t in "${PROMPT_THEMES[@]}"; do
+    [ "$STARSHIP_PRESET" = redforge ] && [ "$t" = "$PROMPT_THEME" ] && start=$i
+    ui_item "$t" "redforge:$t" "${PROMPT_THEME_DESC[$t]} Starship config generated by RedForge; arrows need fonts-powerline." "" ""
+    i=$((i + 1))
+  done
+  ui_head "Starship's own presets"
+  for p in "${STARSHIP_PRESETS[@]}"; do
+    [ "$p" = redforge ] && continue
+    [ "$p" = "$STARSHIP_PRESET" ] && start=$((i + 1))
+    ui_item "$p" "$p:$PROMPT_THEME" "Starship's built-in '$p' preset. Icons need a Nerd Font (fonts-nerd-symbols); plain-text-symbols and no-nerd-font work with any font." "" ""
+    i=$((i + 1))
+  done
+  [ "$STARSHIP_PRESET" = redforge ] && start=$((start + 1))   # skip the first heading row
+  UI_HINT="↑↓ preview · enter choose · esc back"; UI_START="$start"
+  ui_run; UI_PICKER=""
+  [ "$UI_RET" = enter ] || return 1
+  STARSHIP_PRESET="${UI_VAL[$UI_PICK]%%:*}"
+  [ "$STARSHIP_PRESET" = redforge ] && PROMPT_THEME="${UI_VAL[$UI_PICK]#*:}"
+  return 0
+}
+shell_pick_extras() {
+  local e
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/3  Extras"
+  _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
+  for e in "${SHELL_EXTRAS[@]}"; do
+    ui_item "${SHELL_EXTRA_LABEL[$e]}" "$e" "${SHELL_EXTRA_DESC[$e]}" "" "" "$([[ " $SHELL_EXTRAS_ON " == *" $e "* ]] && echo 1 || echo 0)"
+  done
+  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter apply · esc back"
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  local on="" i
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && on+="${UI_VAL[$i]} "; done
+  SHELL_EXTRAS_ON="${on% }"
+}
+
+# Walk the three screens; Esc on a screen goes back one step. Returns 1 if cancelled.
+shell_picker() {
+  local stage=1
+  while :; do
+    case "$stage" in
+      1) shell_pick_style || return 1; stage=2
+         if [ "$PROMPT_STYLE" = powerline ] && ! rf_has_glyph_font; then
+           ui_leave; clear 2>/dev/null || true
+           shell_preview_deps powerline || true; _RF_PREVIEW=()
+         fi ;;
+      2) if [ "$PROMPT_STYLE" = starship ]; then
+           if ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; then
+             ui_leave; clear 2>/dev/null || true
+             if ! shell_preview_deps starship && ! command -v starship >/dev/null 2>&1; then
+               warn "Starship isn't installed — pick another style."; pauseenter; stage=1; continue
+             fi
+             _RF_PREVIEW=()
+           fi
+           shell_pick_starship && stage=3 || stage=1
+         else
+           shell_pick_theme && stage=3 || stage=1
+         fi ;;
+      3) shell_pick_extras && return 0 || stage=2 ;;
+    esac
+  done
+}
+
+# ./redforge shell styles — every style in the current theme, plus every theme, rendered
+cmd_shell_styles() {
+  local s t p
+  shell_conf_load
+  if [ -z "${RF_STYLES_NODEPS:-}" ] && { ! command -v starship >/dev/null 2>&1 || ! rf_has_glyph_font || ! rf_has_nerd_font; }; then
+    shell_preview_deps starship || true
+    _RF_PREVIEW=()
+  fi
+  rf_has_glyph_font || note "No font with the Powerline arrows found — they may show as boxes (sudo apt install fonts-powerline)."
+  rf_has_nerd_font  || note "No Nerd Font icons found — Starship's own presets show boxes (sudo apt install fonts-nerd-symbols)."
+  section "Prompt styles  (theme: $PROMPT_THEME)"
+  for s in "${PROMPT_STYLES[@]}"; do
+    [ "$s" = starship ] && continue
+    echo -e "\n  ${BOLD}${s}${NC}  ${DIM}${PROMPT_STYLE_LABEL[$s]#* — }${NC}"
+    prompt_render "$s" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+    prompt_render "$s" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  done
+  section "Color themes  (classic and powerline)"
+  for t in "${PROMPT_THEMES[@]}"; do
+    echo -e "\n  ${BOLD}${t}${NC}  ${DIM}${PROMPT_THEME_DESC[$t]}${NC}"
+    prompt_render classic "$t" busy | sed 's/^/    /'; echo
+    prompt_render powerline "$t" busy | sed 's/^/    /'; echo
+  done
+  section "Starship"
+  if ! command -v starship >/dev/null 2>&1; then
+    echo -e "\n  ${DIM}Starship isn't installed, so it can't be drawn. Install it with: sudo apt install starship — then run this again.${NC}"
+  else
+    local keep="$STARSHIP_PRESET"
+    STARSHIP_PRESET=redforge
+    for t in "${PROMPT_THEMES[@]}"; do
+      echo -e "\n  ${BOLD}starship · ${t}${NC}  ${DIM}(RedForge theme)${NC}"
+      prompt_render starship "$t" busy | sed 's/^/    /'; echo
+    done
+    for p in "${STARSHIP_PRESETS[@]}"; do
+      [ "$p" = redforge ] && continue
+      STARSHIP_PRESET="$p"
+      echo -e "\n  ${BOLD}starship · ${p}${NC}  ${DIM}(Starship preset)${NC}"
+      prompt_render starship "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+    done
+    STARSHIP_PRESET="$keep"
+  fi
+  echo ""
+  info "Nothing was changed. Apply one with ./${APP_CMD} shell (or --dry-run shell to click through the picker)."
+}
+
+cmd_shell() {
+  banner
+  shell_conf_load
+  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
+  local flags=false a got_theme=false got_preset=false
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
+      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
+      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
+      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
+                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
+      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin|none]"; return 1 ;;
+    esac
+  done
+
+  # --theme alone with Starship means "Starship in this RedForge theme"
+  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
+  local zshrc="$HOME/.zshrc"
+  if [ "$flags" = false ] && ui_interactive; then
+    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
+    clear 2>/dev/null || true
+    banner
+  fi
+
+  section "Your shell"
+  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
+  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
+  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
+  echo ""
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  echo ""
+  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
+
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
+    shell_apply_prompt
+    shell_terminal_scheme
+    return 0
+  fi
+  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
+  fi
+
+  preflight_shell
+  shell_need_packages
+
+  local current_shell
+  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
+
+  if [ ! -f "$zshrc" ]; then
+    warn "No ~/.zshrc found yet — creating one."
+    touch "$zshrc"
+  fi
+
+  run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
+
+  # Plugin sourcing — apt packages install to /usr/share
+  local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
+  local highlight_path="/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+
+  if [ -f "$autosuggest_path" ] && ! grep -q "zsh-autosuggestions.zsh" "$zshrc"; then
+    echo "source ${autosuggest_path}" >> "$zshrc"
+    info "Wired in zsh-autosuggestions (ghost-text suggestions as you type)"
+  fi
+
+  if [ -f "$highlight_path" ] && ! grep -q "zsh-syntax-highlighting.zsh" "$zshrc"; then
+    echo "source ${highlight_path}" >> "$zshrc"
+    info "Wired in zsh-syntax-highlighting (commands color as valid/invalid while typing)"
+  fi
+
+  # fzf: Ctrl+R fuzzy history search, Ctrl+T fuzzy file finder
+  if command -v fzf &>/dev/null; then
+    if fzf --zsh > /dev/null 2>&1; then
+      if ! grep -q "fzf --zsh" "$zshrc"; then
+        echo '[ -n "$(command -v fzf)" ] && eval "$(fzf --zsh)"' >> "$zshrc"
+        info "Wired in fzf (Ctrl+R fuzzy history, Ctrl+T fuzzy file search)"
+      fi
+    else
+      local fzf_bindings="/usr/share/doc/fzf/examples/key-bindings.zsh"
+      local fzf_completion="/usr/share/doc/fzf/examples/completion.zsh"
+      if [ -f "$fzf_bindings" ] && ! grep -q "fzf/examples/key-bindings.zsh" "$zshrc"; then
+        echo "source ${fzf_bindings}" >> "$zshrc"
+      fi
+      if [ -f "$fzf_completion" ] && ! grep -q "fzf/examples/completion.zsh" "$zshrc"; then
+        echo "source ${fzf_completion}" >> "$zshrc"
+      fi
+      info "Wired in fzf (older package layout, using shipped example scripts)"
+    fi
+  fi
+
+  shell_apply_prompt || return 1
+  shell_terminal_scheme
+
+  echo ""
+  if [ "$current_shell" != "$(command -v zsh)" ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Current login shell is '${current_shell}'. Set zsh as default? [Y/n]: ")" setshell
+    if [[ ! "$setshell" =~ ^[Nn]$ ]]; then
+      # Run directly in the foreground instead of through run_step —
+      # run_step backgrounds the command and redraws a spinner over the
+      # same terminal line every 100ms, which stomps on sudo's password
+      # prompt while you're trying to type it (looks like repeated
+      # "Sorry, try again" even with a correct password).
+      step "Setting zsh as default shell — sudo may prompt for your password:"
+      if sudo chsh -s "$(command -v zsh)" "$(whoami)"; then
+        info "Default shell set to zsh."
+      else
+        warn "Could not set zsh as default shell. Run this yourself later: sudo chsh -s $(command -v zsh) $(whoami)"
+      fi
+    fi
+  else
+    info "zsh is already your default shell."
+  fi
+
+  echo ""
+  info "Shell setup complete. Run 'zsh' now or log out/in to see it in action."
+  info "Type a command you've run before to see it ghosted in gray; -> or End to accept."
+  info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
+  info "Re-run './${APP_CMD} shell' any time to switch style/theme — managed blocks always refresh cleanly."
+  info "See every style and theme side by side: './${APP_CMD} shell styles'"
+  info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup."
+}
+
+# ── Restore ──────────────────────────────────────────────────────
+# Undo path for cmd_shell. Every run of cmd_shell backs up ~/.zshrc to
+# ~/.zshrc.bak.<unix-timestamp> before touching it; this lists those
+# snapshots (newest first) and restores the chosen one. The ~/.zshrc
+# being replaced is itself snapshotted first, so a restore is never a
+# one-way trip either.
+cmd_shell_restore() {
+  banner
+
+  local zshrc="$HOME/.zshrc"
+  local backups=()
+  while IFS= read -r -d '' f; do
+    backups+=("$f")
+  done < <(find "$HOME" -maxdepth 1 -name ".zshrc.bak.*" -print0 2>/dev/null | sort -zr)
+
+  if [ ${#backups[@]} -eq 0 ]; then
+    warn "No ~/.zshrc backups found (looked for ~/.zshrc.bak.*)."
+    warn "A backup is only created the first time './${APP_CMD} shell' runs."
+    return 1
+  fi
+
+  echo -e "${CYAN}Available backups (newest first):${NC}\n"
+  local i=1 f ts human
+  for f in "${backups[@]}"; do
+    ts="${f##*.bak.}"
+    # Backups may carry a plain-seconds timestamp (older versions) or
+    # seconds+nanoseconds (current) — always take the first 10 digits
+    # so date -d gets a seconds-since-epoch value either way.
+    human="$(date -d "@${ts:0:10}" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "unknown time")"
+    echo -e "  ${GREEN}${i})${NC} $(basename "$f")  ${DIM}(${human})${NC}"
+    i=$((i+1))
+  done
+  echo -e "  ${YELLOW}Q)${NC} Cancel"
+  echo ""
+
+  read -rp "$(echo -e "${CYAN}?${NC} Restore which backup? [1-${#backups[@]}, default 1]: ")" choice
+  if [[ "$choice" =~ ^[Qq]$ ]]; then
+    warn "Cancelled — no changes made."
+    return 0
+  fi
+  choice="${choice:-1}"
+
+  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#backups[@]}" ]; then
+    error "Invalid choice."
+    return 1
+  fi
+
+  local chosen="${backups[$((choice-1))]}"
+
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would restore $(basename "$chosen") over ~/.zshrc"
+    return 0
+  fi
+
+  if [ -f "$zshrc" ]; then
+    run_step "Snapshotting current ~/.zshrc before restore" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
+  fi
+
+  run_step "Restoring $(basename "$chosen")" cp "$chosen" "$zshrc"
+  info "Restored. Run 'zsh' now (or 'source ~/.zshrc' in an existing zsh session) to pick it up."
+}
+

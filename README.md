@@ -15,6 +15,7 @@ automates as plain commands: [New VM setup](docs/manual/installation/01-new-vm-s
 a [tool reference](docs/manual/tools/tool-reference.md) (install check, install commands and fixes
 for each tool),
 [terminal background](docs/manual/terminal/terminal-background.md),
+[corrupt zsh history](docs/manual/terminal/zsh-corrupt-history.md),
 [wallpaper + login background](docs/manual/wallpaper/wallpaper-and-login-background.md) and
 [username + hostname](docs/manual/identity/username-and-hostname.md).
 
@@ -251,7 +252,9 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
 ### System fixes (`fix`, menu `M`)
 
 Everything from the system-fixes menu that isn't a
-catalogue tool: `fix signkey` (Kali archive key, verified by fingerprint),
+catalogue tool: `fix history` (repairs `zsh: corrupt history file`: backup, remove
+the NUL bytes, check that zsh loads everything; `--check` only looks, `--reset`
+starts empty; `doctor` spots the problem too), `fix signkey` (Kali archive key, verified by fingerprint),
 `fix timezone`, `fix keyboard`, `fix upgrade` (sources, kernel
 headers for every installed kernel, `apt upgrade`, then guest additions),
 `fix vm` (hypervisor guest additions: VirtualBox incl. the host-matched Guest
@@ -426,7 +429,80 @@ catalog unless `newvm` installs them; stale or niche tools were pruned.
 | System & Quality of Life | `system` | 3 |
 | System Optimization (VM/Bare-Metal) | `optimize` | 3 |
 
-Examples: `./redforge install ad impacket_stable`, `./redforge install recon nmap`.
+Examples: `./redforge install gobuster`, `./redforge install certipy rustscan`,
+`./redforge install ad` (the whole category). Names work the way you'd type them: the
+name in the menu, the package name (`certipy-ad`), any upper/lower case.
+
+## Add your own tools (`add-tool`)
+
+Menu **My custom tools → Add a tool…**, or `./redforge add-tool`: type the
+name and the command you'd use to install it, pick a category, done.
+
+```
+? Name: Nikto
+? Install command: sudo apt install -y nikto
+? Next command (Enter = done):
+  … pick the category with the arrows, add a description if you like …
+? Save it? This command runs as shown, with your rights. [Y/n]:
+```
+
+From then on it behaves like a built-in tool: it shows in its category
+(marked `[custom]`) with its installed state, and works with `install`,
+`install-all`, `search`, `my-toolset` (so New VM setup too), `outdated`,
+`update` and `uninstall`. If RedForge already has the tool, it says so and
+adds nothing.
+
+Without questions (`--cmd` can be repeated for several steps):
+
+```bash
+./redforge add-tool --name "Nikto" --cmd "sudo apt install -y nikto" --category webapp --yes
+./redforge add-tool --name "My Tool" --cmd "curl -fsSL https://example.com/install.sh | bash" \
+                    --check mytool --category recon --install
+./redforge custom                    # list; also: custom edit <tool> · custom remove <tool> · custom path
+```
+
+**How it knows a tool is installed.** Worked out from the command — `apt
+install X` → the package, `pipx install X` → the app, `go install …/X` and
+`cargo install X` → the command, `git clone …` → the folder. For anything
+else it asks which command or file the tool adds (`--check`).
+
+**Good to know**
+
+- Commands run in `~/Desktop/Tools`, without a chance to ask questions. `apt
+  install x` is saved as `sudo apt install -y x` for that reason.
+- Built-in tools use pinned versions and checksums. **Yours run exactly what
+  you typed**, so only add commands from sources you trust. `--strict`
+  refuses custom commands other than plain apt installs.
+- `update` handles apt, pipx, git and Go installs; `uninstall` also deletes
+  single files and folders it can trace. Anything else is up to you.
+- They're stored in `~/.config/redforge/custom-tools.conf`, never in the
+  script, so updating RedForge keeps them. **On a new VM, copy that file to
+  the same place**, or use `export` / `import`. You can edit it by
+  hand; a broken entry is reported and skipped.
+
+## Finish, move and update
+
+**A download failed, or you pressed Ctrl-C halfway?** RedForge remembers what
+was left. `./redforge retry-failed` (or **Finish interrupted installs** in the
+menu, shown when there is something to finish) installs just that.
+`retry-failed list` shows it, `retry-failed clear` forgets it.
+
+**New machine?** Take your setup along in one file:
+
+```bash
+./redforge export                      # → ~/redforge-export-<date>.tar.gz
+./redforge import redforge-export-<date>.tar.gz             # on the new machine
+./redforge import redforge-export-<date>.tar.gz --install   # also set up the shell and install the tools
+```
+
+It holds your custom tools, toolset, shell settings and the list of installed
+tools. Import shows every custom command and asks first. Only import files you
+trust, and keep the file private if your commands contain tokens.
+
+**Update RedForge itself** with `./redforge self-update` (`--check` only
+looks). A git clone is fast-forwarded, never over your own edits; a downloaded
+copy is replaced after a check, with a backup in `~/.config/redforge/`. The
+new version comes from this repository's main branch over HTTPS.
 
 ## `shell` — prompt styles, color themes and extras
 
@@ -487,6 +563,9 @@ failed, a VPN up and a target set:
    - **eza + bat** — `ls`/`ll`/`la`/`lt` with colors, git status and tree view; `bat` for reading files
    - **atuin** — Ctrl+R over a local SQLite history with time, folder and exit
      code of every command (sync stays off unless you register)
+
+   If your distro's repos don't have zoxide, eza or atuin (Kali has currently
+   dropped atuin), RedForge says so and skips that extra.
 
 Then a summary with the preview, one confirmation, and it's applied. Esc on any
 screen goes back one step.
@@ -630,6 +709,16 @@ Fragile downloads — GitHub release binaries, raw scripts, `git clone`s, `pipx 
 | `--allow-unverified` | Allow running an unpinned vendor install script (it is never piped to a shell — you see its sha256 and approve it first) |
 
 Honest limits: hashes are **trust-on-first-use** as of the day they were pinned (GitHub-recorded digests were used where the release had them, e.g. PEASS-ng; older releases were hashed on download). A pin proves "same bytes as when pinned", not "safe". Items that change constantly on purpose (Sysinternals, AWS CLI, Chrome, Kali keyring) are listed as `rolling`. Anything installed without a pin is listed at the end of the run and in the log. Sliver now installs from apt when available instead of `curl | sudo bash`.
+
+## Changing the script
+
+`redforge` is built from the files in `src/`, so there's still just one file to
+download. Edit the part you need in `src/`, then:
+
+```bash
+ci/build.sh            # writes ./redforge
+ci/run-tests.sh        # also fails if redforge and src/ don't match
+```
 
 ## Tests & CI
 

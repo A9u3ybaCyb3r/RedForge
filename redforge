@@ -17,7 +17,7 @@
 set -uo pipefail
 ORIG_ARGS=("$@")
 
-VERSION="3.4.0"
+VERSION="3.5.0"
 # Display name — change this one line to rename the tool in every
 # screen. Command examples follow the actual file name you run.
 APP_NAME="RedForge"
@@ -269,7 +269,7 @@ ENGINE_PODMAN="not installed"
 IN_CONTAINER=""
 detect_containers() {
   local v
-  ENGINE_DOCKER="not installed"; ENGINE_PODMAN="not installed"; DOCKER_IS_SHIM=false; IN_CONTAINER=""
+  ENGINE_DOCKER="not installed"; ENGINE_PODMAN="not installed"; DOCKER_IS_SHIM=false; IN_CONTAINER=""; _ENGINE_STATUS_OK=""
   if command -v docker &>/dev/null; then
     v="$(timeout 5 docker --version 2>/dev/null)"
     if [[ "$v" == *[Pp]odman* ]]; then
@@ -280,9 +280,24 @@ detect_containers() {
       v="$(sed -E 's/Docker version ([^,]+).*/\1/' <<<"$v")"
       ENGINE_DOCKER="${v:-installed}"
     fi
-    if [ "${DOCKER_IS_SHIM:-false}" = true ]; then
-      :
-    elif timeout 5 docker info &>/dev/null; then
+  fi
+  if command -v podman &>/dev/null; then
+    v="$(timeout 5 podman --version 2>/dev/null | awk '{print $NF}')"
+    ENGINE_PODMAN="${v:-installed}"
+  fi
+  if [ -f /.dockerenv ]; then IN_CONTAINER="docker"
+  elif [ -f /run/.containerenv ]; then IN_CONTAINER="podman"
+  fi
+}
+
+# Adds "(running)", "(ready)", … to the labels. Kept apart from detect_containers because
+# 'podman info' alone takes about a second: only the screens that show it call this.
+_ENGINE_STATUS_OK=""
+detect_container_status() {
+  [ -n "$_ENGINE_STATUS_OK" ] && return 0
+  _ENGINE_STATUS_OK=1
+  if [ "$ENGINE_DOCKER" != "not installed" ] && [ "$DOCKER_IS_SHIM" != true ]; then
+    if timeout 5 docker info &>/dev/null; then
       ENGINE_DOCKER+=" (running)"
     elif command -v systemctl &>/dev/null && systemctl is-active --quiet docker 2>/dev/null; then
       ENGINE_DOCKER+=" (running, no access: add user to 'docker' group)"
@@ -290,17 +305,12 @@ detect_containers() {
       ENGINE_DOCKER+=" (daemon stopped)"
     fi
   fi
-  if command -v podman &>/dev/null; then
-    v="$(timeout 5 podman --version 2>/dev/null | awk '{print $NF}')"
-    ENGINE_PODMAN="${v:-installed}"
+  if [ "$ENGINE_PODMAN" != "not installed" ]; then
     if timeout 10 podman info &>/dev/null; then
       ENGINE_PODMAN+=" (ready)"
     else
       ENGINE_PODMAN+=" (not working)"
     fi
-  fi
-  if [ -f /.dockerenv ]; then IN_CONTAINER="docker"
-  elif [ -f /run/.containerenv ]; then IN_CONTAINER="podman"
   fi
 }
 
@@ -572,15 +582,18 @@ is_installed_pipx() {
   # Kali/Parrot), and with 'set -o pipefail' a one-pipeline
   # 'pipx ... | grep' would then return that non-zero even on a match,
   # turning every pipx-only check into a false negative. Splitting it
-  # out makes the function's result purely the grep below.
-  local want list
-  want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
+  # out makes the function's result purely the match below.
+  local want="${1,,}"
+  want="${want//[._]/-}"; while [[ "$want" == *--* ]]; do want="${want//--/-}"; done
+  pipx_cache_load
+  [[ $'\n'"$_PIPX_SHORT"$'\n' == *$'\n'"$want"$'\n'* ]]
+}
+# A cache filled inside $(…) is lost with that subshell, so loops that print badges call this first.
+pipx_cache_load() {
   if [ -z "${_PIPX_SHORT_OK:-}" ]; then
     _PIPX_SHORT="$(pipx list --short 2>/dev/null | awk '{print $1}' | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
     _PIPX_SHORT_OK=1
   fi
-  list="$_PIPX_SHORT"
-  grep -qx "$want" <<<"$list"
 }
 # `pipx list` is slow, so its result is cached per run; call this after anything that installs/removes a pipx tool.
 pipx_cache_clear() { _PIPX_SHORT_OK=""; _PIPX_SHORT=""; _PIPX_LOADED=""; }
@@ -771,7 +784,7 @@ print_summary() {
     for f in "${_SUMMARY_FAILED[@]}"; do
       echo -e "      ${RED}•${NC} $f"
     done
-    echo -e "  ${DIM}Scroll up for each failure's captured output; re-run to retry just the failed items.${NC}"
+    echo -e "  ${DIM}Scroll up for each failure's captured output; retry just these with: ./${APP_CMD} retry-failed${NC}"
   fi
   echo -e "${CYAN}${line}${NC}"
   return 0
@@ -3086,6 +3099,25 @@ shell_strip_legacy() {
 }
 shell_has_legacy() { grep -qE '^# (pimpmypentest|pentestkit)-[a-z-]+-start' "$1" 2>/dev/null; }
 
+# Turn off extras whose tool didn't get installed, so the summary, ~/.zshrc and shell.conf only
+# list what really works (atuin, for one, comes and goes in Kali's repos).
+shell_drop_missing_extras() {
+  [ "$DRY_RUN" = true ] && return 0
+  local e keep=""
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      zoxide|eza|atuin)
+        if ! command -v "$e" >/dev/null 2>&1; then
+          if apt_available "$e"; then warn "$e didn't install — skipping that extra. Try again with: ./${APP_CMD} shell"
+          else warn "$e isn't available in this distro's apt repos — skipping that extra."; fi
+          continue
+        fi ;;
+    esac
+    keep+="${keep:+ }$e"
+  done
+  SHELL_EXTRAS_ON="$keep"
+}
+
 # Install whatever the chosen style and extras need (apt; Starship from apt when the distro has it)
 shell_need_packages() {
   local e pk=()
@@ -3095,6 +3127,7 @@ shell_need_packages() {
   [ "$PROMPT_STYLE" = starship ] && [ "$STARSHIP_PRESET" != redforge ] && ! rf_has_nerd_font && pk+=(fonts-nerd-symbols)
   [ "${#pk[@]}" -gt 0 ] || return 0
   tc_apt_need "${pk[@]}"
+  shell_drop_missing_extras
   if [ "$PROMPT_STYLE" = starship ] && ! command -v starship >/dev/null 2>&1 && [ "$DRY_RUN" != true ]; then
     warn "Starship isn't in this distro's apt repos — keeping the Classic prompt instead."
     PROMPT_STYLE=classic
@@ -3160,6 +3193,7 @@ setopt SHARE_HISTORY          # share history across all open terminal sessions
 setopt HIST_IGNORE_ALL_DUPS   # a re-run command moves to the end instead of duplicating
 setopt HIST_FIND_NO_DUPS      # skip duplicates when searching (Ctrl+R)
 setopt HIST_REDUCE_BLANKS     # trim extra whitespace before saving
+setopt HIST_FCNTL_LOCK        # proper file locking, so parallel shells don't corrupt the file
 setopt HIST_IGNORE_SPACE      # commands starting with a space aren't saved (quick throwaway commands)
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
@@ -3707,8 +3741,17 @@ ${CYAN}DEV TOOLCHAINS${NC}
 
 ${CYAN}INSTALL${NC}
   install <category>          Install every tool in a category
-  install <category> <tool>   Install a single tool
+  install <tool>…             Install one or more tools by name, e.g. install nmap gobuster
+                              (install <category> <tool> works too)
   install-all                 Install everything
+  retry-failed [list|clear]   Install what the last runs didn't finish (failed, or cut short by Ctrl-C)
+  export [file]               Save custom tools, toolset, shell settings and the list of installed tools in one file
+  import <file> [--install]   Load that file on another machine (--install: also set up the shell and install the tools)
+  self-update [--check]       Update RedForge itself from GitHub (tools: update · system: upgrade)
+  add-tool                    Add your own tool: asks for its name and install command, then it works like a built-in one
+                              Without questions: add-tool --name N --cmd "sudo apt install -y x" --category recon --yes
+  custom [list|edit <t>|remove <t>|path]
+                              Your own tools (kept in ~/.config/redforge/custom-tools.conf — copy it to a new VM)
   pins [list|check|update]    Show / verify / refresh the pinned download checksums (redforge.pins)
   uninstall <tool>            Remove an installed tool (apt/pipx/git clone/binaries) — asks first; --yes skips the prompt
 
@@ -3733,7 +3776,7 @@ ${CYAN}SYSTEM & VM SETUP${NC}
   my-toolset extras           Install your toolset first, then pick extra tools for this engagement
   my-toolset reset            Go back to the built-in default toolset
   maintenance [sub]           update | upgrade | autoremove | fixbroken | all (default: all)
-  fix <item>                  signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
+  fix <item>                  history | signkey | timezone | keyboard | upgrade | headers | vm | hardware | brokenxfce | peas | vscode | grub
   vm-tools                    Platform setup: guest additions on a VM, drivers/firmware on bare metal
   hardware                    Bare-metal hardware setup (microcode, firmware, GPU/Wi-Fi drivers, laptop)
   identity [stage]            New sudo user instead of kali/parrot + custom hostname (init | rename | cleanup | username | hostname | fix-paths | status)
@@ -3777,7 +3820,7 @@ EOF
 # Suggest the closest known command for a typo.
 suggest_command() {
   local bad="$1" c
-  for c in menu list install install-all uninstall pins shell newvm outdated update state fix-missing my-toolset vm-tools mirror hardware fix identity terminal wallpaper container impacket enable-root maintenance doctor search version help; do
+  for c in menu list install install-all uninstall pins shell newvm outdated update state retry-failed export import self-update fix-missing my-toolset add-tool custom vm-tools mirror hardware fix identity terminal wallpaper container impacket enable-root maintenance doctor search version help; do
     if [[ "$c" == "$bad"* || "$bad" == "$c"* || "${c//-/}" == *"${bad//-/}"* ]]; then
       echo "$c"; return 0
     fi
@@ -3786,6 +3829,7 @@ suggest_command() {
 }
 
 list_all() {
+  pipx_cache_load
   banner
   for cat in "${CATEGORY_KEYS[@]}"; do
     echo -e "${CYAN}${CATEGORY_LABEL[$cat]}${NC} (${cat})"
@@ -3797,6 +3841,7 @@ list_all() {
 }
 
 _install_tool_impl() {
+  pipx_cache_load
   local key="$1"
   if [ -z "${TOOL_NAME[$key]:-}" ]; then
     error "Unknown tool key: $key"
@@ -3820,8 +3865,9 @@ _install_tool_impl() {
   [ -z "${TOOL_CHECK[$key]:-}" ] && had_check=0
   [ "$had_check" -eq 1 ] && tool_is_installed "$key" && was_installed=1
 
-  "install_${key}"
+  if [ -n "${CUSTOM_CMD[$key]:-}" ]; then custom_install "$key"; else "install_${key}"; fi
   local rc=$?
+  pipx_cache_clear   # or the summary would judge a pipx app by the list from before the install
 
   [ -n "$_SUMMARY_ACTIVE" ] && summary_record "$key" "$had_check" "$was_installed" "$rc"
   return "$rc"
@@ -3834,10 +3880,12 @@ install_tool() {
   pipx_cache_clear
   refresh_tool "$1"
   [ "$rc" -eq 0 ] && state_record "$1"
+  if [ "${TOOL_STATE[$1]:-0}" = 1 ]; then pending_done "$1"; else pending_add "$1"; fi
   return $rc
 }
 
 install_category() {
+  pipx_cache_load
   local cat="$1"
   if [ -z "${CATEGORY_TOOLS[$cat]:-}" ]; then
     error "Unknown category: $cat"
@@ -3852,6 +3900,8 @@ install_category() {
   if [ -z "$_SUMMARY_ACTIVE" ]; then
     _SUMMARY_ACTIVE=1; own_summary=1; summary_reset
   fi
+  # shellcheck disable=SC2086
+  pending_add ${CATEGORY_TOOLS[$cat]}
   for key in ${CATEGORY_TOOLS[$cat]}; do
     install_tool "$key"
   done
@@ -3862,10 +3912,13 @@ install_category() {
 }
 
 install_everything() {
+  pipx_cache_load
   local installed total
   read -r installed total < <(all_status_counts)
   step "Installing every tool in every category (${installed}/${total} already installed, $((total - installed)) to install) — this will take a while."
   _SUMMARY_ACTIVE=1; summary_reset
+  # shellcheck disable=SC2046
+  pending_add $(for cat in "${CATEGORY_KEYS[@]}"; do echo "${CATEGORY_TOOLS[$cat]}"; done)
   for cat in "${CATEGORY_KEYS[@]}"; do
     install_category "$cat"
   done
@@ -4037,6 +4090,7 @@ dashboard() { dashboard_plain "$@"; }
 
 dashboard_plain() {
   local inst="${1:-0}" tot="${2:-0}" dr=""
+  detect_container_status
   [ "$DRY_RUN" = true ] && dr="   [DRY RUN]"
   echo -e "${CYAN}┌$(dash_hr)┐${NC}"
   dash_row "${APP_NAME} v${VERSION}${dr}"
@@ -4054,6 +4108,7 @@ dashboard_plain() {
 # ── doctor / status — full environment report ─────────────────
 cmd_doctor() {
   banner
+  detect_container_status
   local rows=() ok=ok bad=bad
   _r() { rows+=("$1${_US}$2${_US}$3"); }
   if [ "$DISTRO_SUPPORTED" = true ]; then _r ok "Distro" "$(distro_label)"
@@ -4086,10 +4141,15 @@ cmd_doctor() {
     [ "${_b:-0}" -gt 0 ] && _r warn "pipx" "${_b} app(s) broken by a Python upgrade  (./${APP_CMD} toolchain pipx repair)"
   fi
   [ -n "$(shell_block_state)" ] || _r info "Shell PATH" "no RedForge PATH block yet  (./${APP_CMD} toolchain shell)"
+  if [ -r "$HOME/.zsh_history" ]; then
+    if _hist_loads "$HOME/.zsh_history"; then _r ok "zsh history" "$(wc -l < "$HOME/.zsh_history") lines, loads cleanly"
+    else _r bad "zsh history" "corrupt  (./${APP_CMD} fix history)"; fi
+  fi
   local t
   for t in git curl wget go pipx python3 sudo; do
     if [ -n "$(type -P "$t")" ]; then _r ok "$t" "$(type -P "$t")"; else _r bad "$t" "missing"; fi
   done
+  [ "$(pending_count)" -gt 0 ] && _r warn "Unfinished" "$(pending_count) tool(s) didn't get installed  (./${APP_CMD} retry-failed)"
   echo -e "${BOLD}Environment check${NC}\n"
   local r kind label detail m
   for r in "${rows[@]}"; do
@@ -4102,6 +4162,7 @@ cmd_doctor() {
 
 # ── search — find a tool by name/description across all categories ──
 cmd_search() {
+  pipx_cache_load
   local q="${*:-}" cat key n=0
   if [ -z "$q" ]; then error "Usage: ./${APP_CMD} search <term>"; return 1; fi
   for cat in "${CATEGORY_KEYS[@]}"; do
@@ -4114,11 +4175,12 @@ cmd_search() {
     done
   done
   [ "$n" -eq 0 ] && { warn "No tools match '$q'."; return 1; }
-  echo -e "\n${DIM}${n} match(es). Install with: ./${APP_CMD} install <category> <tool>${NC}"
+  echo -e "\n${DIM}${n} match(es). Install with: ./${APP_CMD} install <tool>${NC}"
 }
 
 # Interactive search from the main menu: find, then offer to install.
 menu_search() {
+  pipx_cache_load
   local q="$1" cat key i=0 found=()
   [ -z "$q" ] && { read -rp "$(echo -e "${CYAN}?${NC} Search for: ")" q; }
   [ -z "$q" ] && return 0
@@ -4402,6 +4464,7 @@ _install_podman_engine() {
 sys_install_container_engine() {
   local want="${1:-}" def="docker" c
   ensure_sudo
+  detect_container_status
   step "Container engines — docker: ${ENGINE_DOCKER} | podman: ${ENGINE_PODMAN}"
   command -v podman >/dev/null 2>&1 && def="podman"
   if [ -z "$want" ]; then
@@ -4427,7 +4490,7 @@ sys_install_container_engine() {
     *) error "Usage: ./${APP_CMD} container [docker|podman|both]"; return 1 ;;
   esac
   local rc=$?
-  [ "$DRY_RUN" = true ] || detect_containers
+  [ "$DRY_RUN" = true ] || { detect_containers; detect_container_status; }
   info "Now: docker: ${ENGINE_DOCKER} | podman: ${ENGINE_PODMAN}"
   return $rc
 }
@@ -4536,6 +4599,8 @@ sys_apt_or_go() {
 NEWVM_TOOLS="impacket_stable impacket netexec peass_ng chisel proxychains_ng amass sqlmap hydra wfuzz ffuf gobuster enum4linux_ng theharvester plumhound remmina xfreerdp3 masscan naabu"
 sys_newvm_tools() {
   local k
+  # shellcheck disable=SC2086
+  pending_add $NEWVM_TOOLS
   for k in $NEWVM_TOOLS; do
     [ -n "${TOOL_NAME[$k]:-}" ] || continue
     install_tool "$k"
@@ -4553,6 +4618,8 @@ MY_TOOLSET="$DEFAULT_MY_TOOLSET"   # replaced by ~/.config/redforge/toolset.conf
 sys_my_toolset() {
   local k
   step "Personal toolset"
+  # shellcheck disable=SC2086
+  pending_add $MY_TOOLSET
   for k in $MY_TOOLSET; do
     if [ -z "${TOOL_NAME[$k]:-}" ]; then
       warn "MY_TOOLSET: unknown tool key '$k' — skipping."
@@ -4575,6 +4642,7 @@ _toolset_category_of() {
 # Lists what `my-toolset` / `newvm`'s personal-toolset step would install,
 # with live install status — doesn't install anything.
 sys_my_toolset_list() {
+  pipx_cache_load
   banner
   local k cat n=0
   for k in $MY_TOOLSET; do
@@ -4792,6 +4860,7 @@ sys_maintenance_menu() {
     echo -e "  ${GREEN}7)${NC} Reconfigure timezone     ${GREEN}8)${NC} Reconfigure keyboard"
     echo -e "  ${GREEN}9)${NC} Lin/WinPEAS → /opt       ${GREEN}0)${NC} Broken-XFCE fix"
     echo -e "  ${GREEN}S)${NC} Kali signing key         ${GREEN}V)${NC} Install VS Code"
+    echo -e "  ${GREEN}H)${NC} Corrupt zsh history"
     echo -e "\n  ${YELLOW}B)${NC} Back\n"
     menu_read "${CYAN}?${NC} Choice: "
     case "$choice" in
@@ -4807,6 +4876,7 @@ sys_maintenance_menu() {
       0) sys_fix_brokenxfce; pauseenter ;;
       [Ss]) ensure_sudo; sys_kali_signingkey; pauseenter ;;
       [Vv]) ensure_sudo; sys_install_vscode; pauseenter ;;
+      [Hh]) sys_fix_history; pauseenter ;;
       [Bb]|__eof__) return ;;
       '') ;;
       *) warn "Invalid choice."; sleep 1 ;;
@@ -5423,8 +5493,8 @@ wp_restore() {  # [both|desktop|login]
     while IFS=$'\t' read -r de p v; do
       case "$de" in
         xfce)  [ -n "$v" ] && { [ "$DRY_RUN" = true ] && echo -e "${DIM}[dry-run]${NC} would set $p back to $v" || xfconf-query -c xfce4-desktop -p "$p" -s "$v" 2>/dev/null || xfconf-query -c xfce4-desktop -p "$p" -n -t string -s "$v"; } ;;
-        mate)  [ "$DRY_RUN" = true ] || gsettings set org.mate.background picture-filename "$(eval echo "$p")" ;;
-        gnome) [ "$DRY_RUN" = true ] || gsettings set org.gnome.desktop.background picture-uri "$(eval echo "$p")" ;;
+        mate)  [ "$DRY_RUN" = true ] || gsettings set org.mate.background picture-filename "$p" ;;
+        gnome) [ "$DRY_RUN" = true ] || gsettings set org.gnome.desktop.background picture-uri "$p" ;;
       esac
     done < "$WP_PREV"
     [ "$DRY_RUN" = true ] || rm -f "$WP_PREV"
@@ -5734,17 +5804,21 @@ sys_install_peas_opt() {
 # the right packages for the detected hypervisor, and for VirtualBox also
 # installs the host's matching Guest Additions ISO + the vboxsf group.
 _vbox_iso_install() {
-  local ver iso=/tmp/VBoxGuestAdditions.iso mnt
+  # private folder (mode 700): this runs as root, so nobody else may swap the file
+  local ver d iso mnt run
   ver="$(sudo dmidecode 2>/dev/null | grep -i vboxver | grep -Eo '[[:digit:].]+' | tail -n1)"
   [ -n "$ver" ] || { echo "couldn't read the host VirtualBox version via dmidecode"; return 1; }
-  rf_wget -q "https://download.virtualbox.org/virtualbox/${ver}/VBoxGuestAdditions_${ver}.iso" -O "$iso" || return 1
-  mnt="$(mktemp -d)"
-  sudo mount -o loop "$iso" "$mnt" || { rm -f "$iso"; return 1; }
-  sudo cp -f "$mnt/VBoxLinuxAdditions.run" /tmp/ ; sudo umount "$mnt"; rmdir "$mnt"
-  sudo chmod +x /tmp/VBoxLinuxAdditions.run
-  sudo /tmp/VBoxLinuxAdditions.run install --force; local rc=$?
-  sudo /sbin/rcvboxadd quicksetup all 2>/dev/null
-  rm -f "$iso"; sudo rm -f /tmp/VBoxLinuxAdditions.run
+  d="$(mktemp -d)" || return 1
+  iso="$d/additions.iso"; mnt="$d/mnt"; run="$d/VBoxLinuxAdditions.run"; mkdir "$mnt"
+  rf_wget -q "https://download.virtualbox.org/virtualbox/${ver}/VBoxGuestAdditions_${ver}.iso" -O "$iso" || { rm -rf "$d"; return 1; }
+  sudo mount -o loop,ro "$iso" "$mnt" || { rm -rf "$d"; return 1; }
+  cp -f "$mnt/VBoxLinuxAdditions.run" "$run"; local rc=$?
+  sudo umount "$mnt" || return 1   # never delete through a live mount
+  if [ "$rc" -eq 0 ]; then
+    chmod 700 "$run"; sudo "$run" install --force; rc=$?
+    sudo /sbin/rcvboxadd quicksetup all 2>/dev/null
+  fi
+  rm -rf "$d"
   return $rc
 }
 sys_check_vm() {
@@ -5789,9 +5863,81 @@ sys_fix_upgrade() {
   sys_check_vm
 }
 
+# ── zsh: corrupt history file ──
+# zsh stops loading ~/.zsh_history at the first NUL byte (a shell killed mid-write, a crash or a
+# VM power-off leaves them). Checked with 'zsh -f' + SAVEHIST=0: a normal 'zsh -ic' would rewrite
+# the file on exit and silently drop the damaged entries.
+_hist_nuls() { LC_ALL=C tr -cd '\000' < "$1" | wc -c; }
+_hist_loads() {  # file → 0 when zsh reads all of it
+  [ "$(_hist_nuls "$1")" -eq 0 ] || return 1
+  command -v zsh >/dev/null 2>&1 || return 0
+  ! LC_ALL=C zsh -f -c 'HISTSIZE=1000000; SAVEHIST=0; fc -R "$1"' zsh "$1" 2>&1 | grep -q 'corrupt history'
+}
+sys_fix_history() {  # [--check | --reset]
+  local f="$HOME/.zsh_history" mode="${1:-fix}" nuls before sig bak tmp try a
+  case "$mode" in fix|--check|--reset) ;; *) error "Usage: ./${APP_CMD} fix history [--check|--reset]"; return 1 ;; esac
+  section "zsh history"
+  [ -e "$f" ] || { info "No ~/.zsh_history yet — nothing to fix."; return 0; }
+  f="$(readlink -f "$f")"
+  { [ -f "$f" ] && [ -r "$f" ] && [ -w "$f" ]; } || { error "Can't read and write $f — check its owner: ls -l $f"; return 1; }
+  before="$(wc -l < "$f")"; nuls="$(_hist_nuls "$f")"
+  if [ "$mode" != --reset ] && _hist_loads "$f"; then
+    info "History is healthy (${before} lines, zsh loads all of it)."
+    [ "$mode" = --check ] || _hist_private "$f"
+    return 0
+  fi
+  if [ "$mode" != --reset ]; then
+    warn "The history file is corrupt: ${nuls} NUL byte(s) in ${before} lines — zsh stops loading at the first one."
+    [ "$mode" = --check ] && { note "Repair it with: ./${APP_CMD} fix history"; return 1; }
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    if [ "$mode" = --reset ]; then echo -e "${DIM}[dry-run]${NC} would back up ~/.zsh_history and start an empty one"
+    else echo -e "${DIM}[dry-run]${NC} would back up ~/.zsh_history, remove the NUL bytes and check it with zsh"; fi
+    return 0
+  fi
+  if [ "$mode" = --reset ] && [ "$ASSUME_YES" != true ]; then
+    [ -t 0 ] || { warn "Not a terminal — re-run with --yes to start an empty history."; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} Start with an empty history (${before} lines go to a backup)? [y/N]: ")" a
+    [[ "$a" =~ ^[Yy]$ ]] || { note "Nothing changed."; return 0; }
+  fi
+  # same folder (atomic mv) and mktemp's 600: history often holds passwords, so never in /tmp
+  bak="$(mktemp "${f}.corrupt-backup-$(date +%Y%m%d-%H%M%S)-XXXX")" && tmp="$(mktemp "${f}.fixed-XXXXXX")" || { error "Can't write next to $f"; return 1; }
+  for try in 1 2 3; do
+    sig="$(stat -c '%s %y' "$f")"
+    cat "$f" > "$bak" || { rm -f "$tmp"; error "Backup failed — nothing changed."; return 1; }
+    if [ "$mode" = --reset ]; then : > "$tmp"
+    else
+      LC_ALL=C sed -e '/^\x00\x00*$/d' -e 's/\x00//g' "$bak" > "$tmp"
+      if ! _hist_loads "$tmp" && command -v strings >/dev/null 2>&1; then   # other garbage: keep only printable text
+        warn "Removing the NUL bytes wasn't enough — keeping the readable text only."
+        strings -n 1 -eS "$bak" > "$tmp"
+      fi
+      if ! _hist_loads "$tmp" || [ ! -s "$tmp" ]; then
+        rm -f "$tmp" "$bak"
+        error "Couldn't repair it, so nothing was changed. Start fresh (with a backup): ./${APP_CMD} fix history --reset"; return 1
+      fi
+    fi
+    # another terminal may have added a command meanwhile — then redo it with the new content
+    [ "$(stat -c '%s %y' "$f")" = "$sig" ] && break
+    [ "$try" = 3 ] && { rm -f "$tmp" "$bak"; error "Other terminals keep writing to the history. Close them and try again — nothing was changed."; return 1; }
+  done
+  mv -f "$tmp" "$f" || { rm -f "$tmp"; error "Couldn't replace $f — the backup is $bak"; return 1; }
+  if [ "$mode" = --reset ]; then info "Started an empty ~/.zsh_history."
+  else info "Repaired: $(wc -l < "$f") of ${before} lines kept, and zsh loads all of it."; fi
+  note "Backup: ${bak/#$HOME/\~}  — it can hold passwords; once you're happy: rm ${bak/#$HOME/\~}"
+  note "Open a new terminal to load the history."
+  [ -f "$HOME/.zshrc" ] && ! grep -q 'HIST_FCNTL_LOCK' "$HOME/.zshrc" && note "To make this less likely, run ./${APP_CMD} shell again: it now adds file locking (HIST_FCNTL_LOCK)."
+  return 0
+}
+_hist_private() {
+  [ $(( 8#$(stat -c %a "$1") & 8#077 )) -ne 0 ] || return 0
+  dry_or_run "Making ~/.zsh_history private (it can hold passwords)" chmod 600 "$1"
+}
+
 cmd_fix_list() {
   cat << EOF
 ${CYAN}FIXES${NC}  ./${APP_CMD} fix <item>
+  history      Repair "zsh: corrupt history file" (backup first; --check only looks, --reset starts empty)
   signkey      Fix the Kali archive signing key (Kali only)
   timezone     Reconfigure the timezone
   keyboard     Reconfigure the keyboard layout
@@ -5809,6 +5955,7 @@ EOF
 }
 cmd_fix() {
   case "${1:-}" in
+    history|zsh-history) sys_fix_history "${2:-fix}" ;;
     signkey)         ensure_sudo; sys_kali_signingkey ;;
     timezone)        sys_fix_timezone ;;
     keyboard)        sys_fix_keyboard ;;
@@ -5829,6 +5976,7 @@ cmd_fix() {
 
 # ── Interactive menu ─────────────────────────────────────────────
 category_menu() {
+  pipx_cache_load
   local cat="$1"
   if ui_interactive; then category_menu_ui "$cat"; return; fi
   while true; do
@@ -5951,6 +6099,16 @@ for name, info in (d.get("venvs") or {}).items():
     m = (info.get("metadata") or {}).get("main_package") or {}
     print("%s\t%s\t%s" % (name, m.get("package_version") or "-", m.get("package_or_url") or "-"))
 ' 2>/dev/null)
+}
+
+_pipx_git_commit() {  # venv name → commit pip installed it from (empty if unknown)
+  local d f
+  d="$(pipx environment --value PIPX_LOCAL_VENVS 2>/dev/null)"; d="${d:-${PIPX_HOME:-$HOME/.local/share/pipx}/venvs}"
+  for f in "$d/$1"/lib/python*/site-packages/*.dist-info/direct_url.json; do
+    [ -f "$f" ] && [ "$(_pipx_norm "$(basename "${f%-*.dist-info/direct_url.json}")")" = "$1" ] \
+      && { grep -oE '"commit_id": *"[0-9a-f]{40}"' "$f" | grep -oE '[0-9a-f]{40}'; return 0; }
+  done
+  return 0
 }
 
 # Binary built by `go install` → "<main package path>\t<module version>\t<module>"
@@ -6082,6 +6240,8 @@ outdated_check() {
       if [[ "$src" == git+* ]]; then
         url="${src#git+}"; sha=""
         if [[ "$url" =~ ^(.+)@([0-9a-f]{7,40})$ ]]; then url="${BASH_REMATCH[1]}"; sha="${BASH_REMATCH[2]}"; fi
+        # custom tools are installed without a commit in the URL — pip records the one it built
+        [ -z "$sha" ] && [ -n "${CUSTOM_CMD[$key]:-}" ] && sha="$(_pipx_git_commit "$name")"
         if [ "$PIN_MODE" != latest ] && [ -n "${PIN_GIT[$(_pin_norm "$url")]:-}" ]; then avail="${PIN_GIT[$(_pin_norm "$url")]}"
         else avail="$(_git_upstream "$url")"; fi
         inst="${sha:-unpinned}"
@@ -6360,12 +6520,73 @@ update_menu_ui() {
 # ═════════════════════════════════════════════════════════════════
 # MY TOOLSET — saved list, editable without touching the script
 # ═════════════════════════════════════════════════════════════════
+# What people type → tool key: the key, the name (any case or punctuation: "Certipy", smb-killer.py),
+# or the package/command it installs (certipy-ad), as long as only one tool matches.
 resolve_tool_key() {
-  local q="${1,,}" k
+  local q="${1,,}" k p n hit=""
+  [ -n "$q" ] || return 1
   for k in "${!TOOL_NAME[@]}"; do
     if [ "${k,,}" = "$q" ] || [ "${TOOL_NAME[$k],,}" = "$q" ]; then echo "$k"; return 0; fi
   done
+  q="${q//[^a-z0-9]/}"; [ -n "$q" ] || return 1
+  for k in "${!TOOL_NAME[@]}"; do
+    n="${TOOL_NAME[$k],,}"
+    if [ "${k//_/}" = "$q" ] || [ "${n//[^a-z0-9]/}" = "$q" ]; then [ -z "$hit" ] || return 1; hit="$k"; fi
+  done
+  [ -n "$hit" ] && { echo "$hit"; return 0; }
+  for k in "${!TOOL_CHECK[@]}"; do
+    for p in ${TOOL_CHECK[$k]}; do
+      case "$p" in apt:*|pipx:*|cmd:*) ;; *) continue ;; esac
+      p="${p#*:}"; p="${p,,}"
+      [ "${p//[^a-z0-9]/}" = "$q" ] || continue
+      [ -z "$hit" ] || [ "$hit" = "$k" ] || return 1
+      hit="$k"
+    done
+  done
+  [ -n "$hit" ] && echo "$hit"
+}
+tool_category() { local c; for c in "${CATEGORY_KEYS[@]}"; do [[ " ${CATEGORY_TOOLS[$c]} " == *" $1 "* ]] && { echo "$c"; return 0; }; done; return 1; }
+unknown_tool() {  # what was typed — error plus the closest names
+  local q="${1,,}" c k n=0
+  error "Unknown ${2:-tool}: $1 — see './${APP_CMD} list'"
+  note "Not in RedForge yet? Add it with: ./${APP_CMD} add-tool"
+  [ "${#q}" -ge 3 ] || return 1
+  for c in "${CATEGORY_KEYS[@]}"; do for k in ${CATEGORY_TOOLS[$c]}; do
+    [[ "$k ${TOOL_NAME[$k],,}" == *"$q"* ]] || continue
+    [ "$n" -eq 0 ] && echo -e "  ${DIM}Did you mean:${NC}"
+    echo -e "    ${GREEN}${TOOL_NAME[$k]}${NC} ${DIM}(${k}, in ${c})${NC}"
+    n=$((n + 1)); [ "$n" -lt 6 ] || return 1
+  done; done
   return 1
+}
+cmd_install() {  # <category> | <category> <tool> | <tool>…
+  local a k keys=() cat="" rc=0
+  [ -n "${1:-}" ] || { error "Usage: ./${APP_CMD} install <tool>…  or  install <category> [tool…]"; return 1; }
+  if [ -n "${CATEGORY_TOOLS[$1]:-}" ]; then
+    cat="$1"; shift
+    [ $# -gt 0 ] || { install_category "$cat"; return; }
+  elif [ $# -eq 1 ] && ! resolve_tool_key "$1" >/dev/null; then
+    unknown_tool "$1" "category or tool"; return 1
+  fi
+  for a in "$@"; do   # check every name before installing anything
+    k="$(resolve_tool_key "$a")" || { unknown_tool "$a"; return 1; }
+    if [ -n "$cat" ] && [[ " ${CATEGORY_TOOLS[$cat]} " != *" $k "* ]]; then
+      error "'$a' is not a tool in category '$cat' — it's in '$(tool_category "$k")'. Just use: ./${APP_CMD} install $a"; return 1
+    fi
+    keys+=("$k")
+  done
+  pending_add "${keys[@]}"
+  for k in "${keys[@]}"; do install_tool "$k" || rc=1; done
+  return $rc
+}
+cmd_uninstall() {  # <tool> | <category> <tool>
+  local k
+  [ $# -eq 2 ] && [ -n "${CATEGORY_TOOLS[$1]:-}" ] && {
+    k="$(resolve_tool_key "$2")" && [[ " ${CATEGORY_TOOLS[$1]} " == *" $k "* ]] || { error "'$2' is not a tool in category '$1'."; return 1; }
+    uninstall_tool "$k"; return; }
+  [ $# -eq 1 ] || { error "Usage: ./${APP_CMD} uninstall <tool>  (or <category> <tool>) [--yes] [--dry-run]"; return 1; }
+  k="$(resolve_tool_key "$1")" || { unknown_tool "$1"; return 1; }
+  uninstall_tool "$k"
 }
 
 # Overlay the saved list (if any) on the built-in default.
@@ -6434,6 +6655,776 @@ cmd_my_toolset() {
       else error "The engagement picker needs an interactive terminal."; return 1; fi ;;
     *) error "Usage: ./${APP_CMD} my-toolset [list|edit|add <tool>|remove <tool>|reset|extras]"; return 1 ;;
   esac
+}
+
+# ═════════════════════════════════════════════════════════════════
+# CUSTOM TOOLS — your own tools, added without touching this script
+#
+# ~/.config/redforge/custom-tools.conf holds one block per tool. It is parsed as data (never
+# sourced) and overlaid on the built-in tables at startup, so custom tools show up in their
+# category, install-all, my-toolset, search, state, update and uninstall like any other tool:
+#   [gobuster]
+#   name = Gobuster
+#   category = recon
+#   description = Directory/DNS brute-forcer
+#   check = apt:gobuster                     (same format as TOOL_CHECK: apt: pipx: cmd: file:)
+#   install = sudo apt install -y gobuster   (repeat the line for more commands; run in order)
+# Built-in tools are pinned and checksummed; these run exactly what you typed.
+# ═════════════════════════════════════════════════════════════════
+CUSTOM_FILE="$STATE_DIR/custom-tools.conf"
+declare -A CUSTOM_CMD=() CUSTOM_DESC=() CUSTOM_CAT=() CUSTOM_CHECK=()
+CUSTOM_KEYS=(); CUSTOM_BAD=(); CUSTOM_ANS=""
+
+_custom_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+_custom_key() {  # display name → key (gobuster, my_tool); empty if nothing usable is left
+  local k; k="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+//; s/_+$//')"
+  case "$k" in [0-9]*) k="t_$k" ;; esac
+  printf '%s' "$k"
+}
+_custom_name_ok() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._+\(\)/-]{0,39}$ ]]; }
+_custom_check_ok() {
+  local p n=0 parts; read -ra parts <<<"$1"
+  for p in "${parts[@]}"; do
+    [[ "$p" =~ ^(apt|pipx|cmd):[A-Za-z0-9_.+@-]+$ || "$p" =~ ^file:(~|/)[A-Za-z0-9_.+@/~-]*[A-Za-z0-9_.+@-]$ ]] || return 1
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ]
+}
+_custom_check_from_answer() {  # what the user typed (gobuster · ~/x/y · apt:pkg) → check spec
+  local a; a="$(_custom_trim "$1")"
+  case "$a" in
+    apt:*|pipx:*|cmd:*|file:*) ;;
+    "~"/*|/*) a="file:$a" ;;
+    "$HOME"/*) a="file:$a" ;;
+    *) a="cmd:$a" ;;
+  esac
+  printf '%s' "${a/"file:$HOME/"/"file:~/"}"
+}
+_custom_check_human() {
+  local p out="" parts; read -ra parts <<<"$1"
+  for p in "${parts[@]}"; do
+    out+="${out:+ or }"
+    case "$p" in apt:*) out+="apt package '${p#*:}'" ;; pipx:*) out+="pipx app '${p#*:}'" ;; cmd:*) out+="command '${p#*:}'" ;; file:*) out+="${p#*:} exists" ;; esac
+  done
+  printf '%s' "$out"
+}
+_custom_expand() { printf '%s' "${1//file:\~\//file:$HOME/}"; }
+
+# custom_normalize <commands> — apt needs root and can't be asked questions behind the spinner
+custom_normalize() {
+  local c="$1"
+  # as root too: the file may be copied to a normal user's VM (and our sudo() is a no-op for root)
+  c="$(sed -E 's/(^|[;&|][[:space:]]*)(apt|apt-get)([[:space:]]+(install|update|upgrade))/\1sudo \2\3/g' <<<"$c")"
+  grep -qE '(^|[[:space:]])(-[a-z]*y[a-z]*|--yes|--assume-yes)([[:space:]]|$)' <<<"$c" \
+    || c="$(sed -E 's/\b(apt|apt-get)([[:space:]]+)install\b/\1\2install -y/g' <<<"$c")"
+  printf '%s' "$c"
+}
+
+# custom_detect <commands> [name] — work out the "is it installed?" check from the install command.
+# The last step that installs something wins (deps usually come first). Prints nothing if unsure.
+custom_detect() {
+  local want seg w words spec="" base="$TOOLS_DIR" i a args p dl=""
+  want="$(_custom_key "${2:-}")"
+  _abs() { local x="${1/#\~/$HOME}"; x="${x//\$HOME/$HOME}"; [[ "$x" == /* ]] || x="$base/$x"; realpath -ms -- "$x"; }
+  while IFS= read -r seg; do
+    read -ra words <<<"${seg//[\"\']/}"
+    while [ "${#words[@]}" -gt 0 ]; do
+      case "${words[0]}" in
+        sudo) words=("${words[@]:1}"); while [[ "${words[0]:-}" == -* ]]; do words=("${words[@]:1}"); done ;;
+        [A-Za-z_]*=*|env|command|time) words=("${words[@]:1}") ;;
+        *) break ;;
+      esac
+    done
+    [ "${#words[@]}" -gt 1 ] || continue
+    args=()
+    case "${words[0]} ${words[1]}" in
+      "cd "*) base="$(_abs "${words[1]}")" ;;
+      apt\ *|apt-get\ *)
+        for ((i = 1; i < ${#words[@]}; i++)); do
+          case "${words[$i]}" in -t|-o|-c) i=$((i + 1)) ;; -*) ;; *) args+=("${words[$i]}") ;; esac
+        done
+        [ "${args[0]:-}" = install ] || continue
+        p=""
+        for a in "${args[@]:1}"; do
+          [[ "$a" == */* ]] && continue
+          a="${a%%=*}"; [ -n "$p" ] || p="$a"
+          [ "$(_custom_key "$a")" = "$want" ] && p="$a"
+        done
+        [ -n "$p" ] && spec="apt:$p" ;;
+      "pipx install")
+        for ((i = 2; i < ${#words[@]}; i++)); do
+          case "${words[$i]}" in --python|--pip-args|--index-url|-i|--suffix|--preinstall) i=$((i + 1)) ;; -*) ;; *) args+=("${words[$i]}") ;; esac
+        done
+        a="${args[0]:-}"
+        case "$a" in
+          "") continue ;;
+          *://*) a="${a%%#*}"; a="${a#*://}"; a="${a#*@*:}"; a="${a%%@*}"; a="${a%/}"; a="${a##*/}"; a="${a%.git}" ;;
+          .|./*|/*|"~"*) a="$(_abs "$a")"; a="${a##*/}" ;;
+          *) a="${a%%[\[=<>!~@]*}" ;;
+        esac
+        spec="pipx:$a" ;;
+      "go install")
+        a="${words[-1]}"; a="${a%%@*}"; a="${a%/}"
+        [[ "$a" == *... || "$a" == -* || "$a" == . ]] && continue
+        [[ "${a##*/}" =~ ^v[0-9]+$ ]] && a="${a%/*}"
+        a="${a##*/}"; p="$GO_BIN/$a"; spec="cmd:$a file:${p/#"$HOME"\//\~/}" ;;
+      "git clone")
+        for ((i = 2; i < ${#words[@]}; i++)); do
+          case "${words[$i]}" in --depth|-b|--branch|-c|--config|-j|--jobs|-o|--origin|--filter) i=$((i + 1)) ;; -*) ;; *) args+=("${words[$i]}") ;; esac
+        done
+        a="${args[0]:-}"; [ -n "$a" ] || continue
+        a="${a%/}"; a="${a##*/}"; a="${a%.git}"
+        p="$(_abs "${args[1]:-$a}")"; spec="file:${p/#"$HOME"\//\~/}/.git" ;;
+      "cargo install"|"gem install"|"npm install"|"npm i")
+        for a in "${words[@]:2}"; do [[ "$a" == -* ]] || args+=("$a"); done
+        a="${args[0]:-}"; [[ "$a" == *://* || "$a" == */* || "$a" == .* ]] && a=""
+        [ -n "$a" ] && spec="cmd:${a%%@*}" ;;
+      curl\ *|wget\ *)
+        for ((i = 1; i < ${#words[@]} - 1; i++)); do
+          a="${words[$i]}"; p="${words[$((i + 1))]}"
+          { [ "$a" = -o ] && [ "${words[0]}" = curl ]; } || { [ "$a" = -O ] && [ "${words[0]}" = wget ]; } || [ "$a" = --output ] || [ "$a" = --output-document ] || continue
+          case "$p" in /tmp/*|-|*.zip|*.tar*|*.tgz|*.gz|*.xz|*.deb|*.sh|*://*) ;; *) p="$(_abs "$p")"; dl="file:${p/#"$HOME"\//\~/}" ;; esac
+        done ;;
+    esac
+  done < <(sed -E 's/(&&|\|\||;|\|)/\n/g' <<<"$1")
+  spec="${spec:-$dl}"
+  [ -n "$spec" ] && _custom_check_ok "$spec" && printf '%s' "$spec"
+  return 0
+}
+
+# custom_find_dup <key> <name> <check> [own-key] — print the tool that is already the same thing
+custom_find_dup() {
+  local k p q parts mine; mine="${4:-}"
+  for k in "${!TOOL_NAME[@]}"; do
+    [ "$k" = "$mine" ] && continue
+    if [ "$k" = "$1" ] || [ "${TOOL_NAME[$k],,}" = "${2,,}" ]; then echo "$k"; return 0; fi
+  done
+  read -ra parts <<<"$(_custom_expand "$3")"
+  for k in "${!TOOL_CHECK[@]}"; do
+    [ "$k" = "$mine" ] && continue
+    for p in "${parts[@]}"; do for q in ${TOOL_CHECK[$k]}; do [ "$p" = "$q" ] && { echo "$k"; return 0; }; done; done
+  done
+  return 1
+}
+
+# Overlay custom-tools.conf on the built-in tables (safe to call again after a change).
+load_custom_tools() {
+  local k c line key="" name="" cat="" desc="" chk="" cmd="" own mode v
+  local rx_head='^\[([^]]*)\]$' rx_kv='^([a-z]+)[[:space:]]*=[[:space:]]*(.*)$'
+  for k in "${CUSTOM_KEYS[@]}"; do
+    c="${CUSTOM_CAT[$k]}"; v=" ${CATEGORY_TOOLS[$c]} "; v="${v/" $k "/ }"
+    CATEGORY_TOOLS[$c]="$(_custom_trim "$v")"
+    unset "TOOL_NAME[$k]" "TOOL_DESC[$k]" "TOOL_CHECK[$k]" "TOOL_STATE[$k]"
+  done
+  CUSTOM_CMD=(); CUSTOM_DESC=(); CUSTOM_CAT=(); CUSTOM_CHECK=(); CUSTOM_KEYS=(); CUSTOM_BAD=()
+  [ -r "$CUSTOM_FILE" ] || return 0
+  # it holds commands that run with your rights: only trust a file nobody else can write
+  read -r own mode < <(stat -Lc '%u %a' "$CUSTOM_FILE" 2>/dev/null)
+  if { [ "$own" != "$(id -u)" ] && [ "$own" != 0 ]; } || [ $(( 8#${mode:-777} & 2 )) -ne 0 ]; then
+    CUSTOM_BAD+=("file ignored — it belongs to someone else or anyone can write to it. Fix: chmod 600 $CUSTOM_FILE (and chown it to you)")
+    warn "$CUSTOM_FILE: ${CUSTOM_BAD[0]}" >&2; return 0
+  fi
+  _reg() {
+    [ -n "$key" ] || return 0
+    local why=""
+    if ! [[ "$key" =~ ^[a-z][a-z0-9_]*$ ]]; then why="the [name] may only use a-z, 0-9 and _"
+    elif [ -n "${CUSTOM_CMD[$key]:-}" ]; then why="listed twice — the first one is used"
+    elif [ -n "${TOOL_NAME[$key]:-}" ]; then why="RedForge has this tool built in now — the built-in one is used"
+    elif [ -z "$cat" ] || [ -z "${CATEGORY_LABEL[$cat]:-}" ]; then why="unknown category '${cat}'"
+    elif [ -z "$cmd" ]; then why="no install command"
+    elif ! _custom_check_ok "$chk"; then why="check '${chk}' isn't valid (apt:x pipx:x cmd:x file:~/x)"
+    fi
+    if [ -n "$why" ]; then CUSTOM_BAD+=("[$key] $why"); return 0; fi
+    _custom_name_ok "$name" || name="$key"
+    desc="${desc//\\/}"
+    CUSTOM_KEYS+=("$key"); CUSTOM_CMD[$key]="$cmd"; CUSTOM_DESC[$key]="$desc"; CUSTOM_CAT[$key]="$cat"; CUSTOM_CHECK[$key]="$chk"
+    TOOL_NAME[$key]="$name"; TOOL_DESC[$key]="[custom] ${desc:-added by you}"; TOOL_CHECK[$key]="$(_custom_expand "$chk")"
+    CATEGORY_TOOLS[$cat]+=" $key"
+  }
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="$(_custom_trim "${line%$'\r'}")"
+    case "$line" in ''|'#'*) continue ;; esac
+    if [[ "$line" =~ $rx_head ]]; then
+      v="${BASH_REMATCH[1]}"; _reg   # _reg runs its own matches, so keep ours first
+      key="$v"; name="$key"; cat=""; desc=""; chk=""; cmd=""
+    elif [[ "$line" =~ $rx_kv ]]; then
+      v="${BASH_REMATCH[2]}"
+      case "${BASH_REMATCH[1]}" in
+        name) name="$v" ;; category) cat="$v" ;; description) desc="$v" ;; check) chk="$v" ;;
+        install) cmd+="${cmd:+$'\n'}$v" ;;
+      esac
+    fi
+  done < "$CUSTOM_FILE"
+  _reg
+  for v in "${CUSTOM_BAD[@]}"; do warn "custom-tools.conf: $v" >&2; done
+  return 0
+}
+
+# Replace (or, with no other arguments, delete) one block; every other line of the file is kept.
+custom_write() {  # key [name cat desc check cmd]
+  local key="$1" tmp line
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would $([ $# -gt 1 ] && echo save || echo remove) [$key] in $CUSTOM_FILE"; return 0
+  fi
+  mkdir -p "$STATE_DIR" && tmp="$(mktemp "$STATE_DIR/.custom.XXXXXX")" || return 1
+  {
+    if [ -f "$CUSTOM_FILE" ]; then
+      awk -v k="[$key]" '{ t=$0; gsub(/^[ \t]+|[ \t\r]+$/, "", t) } t ~ /^\[.*\]$/ { drop=(t==k) } !drop' "$CUSTOM_FILE"
+    else
+      printf '# %s — your own tools. Manage with: ./%s custom   (or edit by hand)\n# The install lines run exactly as written: only add commands you trust.\n# Copy this file to a new VM (same path) to have the same tools there.\n' "$APP_NAME" "$APP_CMD"
+    fi
+    if [ $# -gt 1 ]; then
+      printf '\n[%s]\nname = %s\ncategory = %s\ndescription = %s\ncheck = %s\n' "$key" "$2" "$3" "$4" "$5"
+      while IFS= read -r line; do [ -n "$line" ] && printf 'install = %s\n' "$line"; done <<<"$6"
+    fi
+  } | cat -s > "$tmp" || { rm -f "$tmp"; return 1; }
+  [ -f "$CUSTOM_FILE" ] && cp -p "$CUSTOM_FILE" "$CUSTOM_FILE.bak"
+  mv -f "$tmp" "$CUSTOM_FILE"     # mktemp made it 600
+}
+
+custom_install() {  # key — called by install_tool for custom tools
+  local key="$1" name="${TOOL_NAME[$1]}" cmd="${CUSTOM_CMD[$1]}" line
+  tool_is_installed "$key" && { skip "$name"; return 0; }
+  if [ "$STRICT" = true ] && { [[ "${CUSTOM_CHECK[$key]}" != apt:* ]] || grep -qE '\b(curl|wget|git|pipx?|pip3|go|cargo|npm|gem)\b[[:space:]]' <<<"$cmd"; }; then
+    error "$name: custom command, nothing to verify it against — refused by --strict."; return 1
+  fi
+  grep -qE '(^|[;&|[:space:]])pipx[[:space:]]' <<<"$cmd" && check_tool pipx pipx
+  grep -qE '(^|[;&|[:space:]])go[[:space:]]+install' <<<"$cmd" && check_tool go golang-go
+  grep -qE '(^|[;&|[:space:]])git[[:space:]]|git\+' <<<"$cmd" && check_tool git git
+  grep -qE '(^|[;&|[:space:]])curl[[:space:]]' <<<"$cmd" && check_tool curl curl
+  if [ "$DRY_RUN" = true ]; then
+    while IFS= read -r line; do printf '%s[dry-run]%s Installing %s (custom): %s\n' "$DIM" "$NC" "$name" "$line"; done <<<"$cmd"
+    return 0
+  fi
+  mkdir -p "$TOOLS_DIR"
+  run_step "Installing $name (custom command)" env -C "$TOOLS_DIR" bash -eo pipefail -c "$cmd" || return 1
+  pipx_cache_clear; hash -r
+  if ! tool_is_installed "$key"; then
+    error "$name: the command finished, but the check ($(_custom_check_human "${CUSTOM_CHECK[$key]}")) doesn't find it."
+    note "If the tool works, the check is wrong — fix it with: ./${APP_CMD} custom edit $key"
+    return 1
+  fi
+  grep -qE '\bgo[[:space:]]+install' <<<"$cmd" && go_path_to_zshrc
+  return 0
+}
+
+custom_show() {  # name key cat desc check cmd
+  local line first=1 st="not installed yet" p parts
+  read -ra parts <<<"$(_custom_expand "$5")"
+  for p in "${parts[@]}"; do
+    case "$p" in
+      apt:*) is_installed_apt "${p#*:}" && st="installed now" ;; pipx:*) is_installed_pipx "${p#*:}" && st="installed now" ;;
+      cmd:*) is_installed_cmd "${p#*:}" && st="installed now" ;; file:*) is_installed_file "${p#*:}" && st="installed now" ;;
+    esac
+  done
+  printf '\n  %sName%s         %s\n' "$BOLD" "$NC" "$1"
+  printf '  %sCategory%s     %s\n' "$BOLD" "$NC" "${CATEGORY_LABEL[$3]}"
+  [ -n "$4" ] && printf '  %sAbout%s        %s\n' "$BOLD" "$NC" "$4"
+  while IFS= read -r line; do
+    if [ "$first" = 1 ]; then printf '  %sInstalls with%s %s%s%s\n' "$BOLD" "$NC" "$GREEN" "$line" "$NC"; first=0
+    else printf '                %s%s%s\n' "$GREEN" "$line" "$NC"; fi
+  done <<<"$6"
+  printf '  %sInstalled if%s %s %s(%s)%s\n' "$BOLD" "$NC" "$(_custom_check_human "$5")" "$DIM" "$st" "$NC"
+  printf '  %sCommand%s      ./%s install %s %s\n\n' "$BOLD" "$NC" "$APP_CMD" "$3" "$2"
+}
+custom_warnings() {  # check cmd
+  local pkg
+  grep -qE '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh\b|(ba|z)?sh[[:space:]]+(-c[[:space:]]+[^[:space:]]?\$\(|<\()(curl|wget)' <<<"$2" \
+    && warn "This runs a script straight from the internet with your rights. Save it only if you trust that site."
+  grep -qE '\bpip3?[[:space:]]+install' <<<"$2" && ! grep -qE 'venv|break-system-packages' <<<"$2" \
+    && warn "Kali and Parrot block 'pip install' outside a virtualenv — use 'pipx install …' instead."
+  if [[ "$1" == apt:* ]]; then
+    pkg="${1#apt:}"; pkg="${pkg%% *}"
+    apt_available "$pkg" || warn "'$pkg' isn't in this machine's apt repos — check the spelling, or run: sudo apt update"
+  fi
+  return 0
+}
+custom_dup_msg() { # existing-key
+  local c found=""
+  for c in "${CATEGORY_KEYS[@]}"; do [[ " ${CATEGORY_TOOLS[$c]} " == *" $1 "* ]] && found="$c"; done
+  warn "RedForge already has this tool: ${TOOL_NAME[$1]} (${CATEGORY_LABEL[$found]}). Nothing added."
+  note "Install it with: ./${APP_CMD} install $found $1"
+}
+
+custom_pick_category() {  # [current] → CUSTOM_ANS
+  local c i=0 start=0 a
+  if ui_interactive; then
+    ui_reset; UI_HDRFN=ui_header_main; UI_TITLE="Which category?"
+    ui_head "CATEGORY"; i=1
+    for c in "${CATEGORY_KEYS[@]}"; do
+      [ "$c" = "${1:-}" ] && start=$i
+      ui_item "${CATEGORY_LABEL[$c]}" "$c" "The tool is listed here and installed with this category." "$c" "$DIM"; i=$((i + 1))
+    done
+    UI_HINT="↑↓ move · enter choose · esc cancel"; UI_START="$start"
+    [ "$start" = 0 ] && UI_START=""
+    ui_run; clear 2>/dev/null || true
+    [ "$UI_RET" = enter ] || return 1
+    CUSTOM_ANS="${UI_VAL[$UI_PICK]}"; return 0
+  fi
+  for c in "${CATEGORY_KEYS[@]}"; do i=$((i + 1)); printf '  %2d) %s\n' "$i" "${CATEGORY_LABEL[$c]}"; done
+  while true; do
+    read -rp "$(echo -e "${CYAN}?${NC} Category (number or name)${1:+ [$1]}: ")" a || return 1
+    a="${a:-${1:-}}"
+    [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le "$i" ] && a="${CATEGORY_KEYS[$((a - 1))]}"
+    [ -n "$a" ] && [ -n "${CATEGORY_LABEL[$a]:-}" ] && { CUSTOM_ANS="$a"; return 0; }
+    warn "Pick a number from 1 to $i."
+  done
+}
+
+# custom_form [key] — ask for everything, show it, save. With a key: edit that tool.
+custom_form() {
+  local ekey="${1:-}" name="" key cmd="" line desc="" cat="" chk="" dup a old_cmd="" n
+  if [ -n "$ekey" ]; then
+    name="${TOOL_NAME[$ekey]}"; old_cmd="${CUSTOM_CMD[$ekey]}"; desc="${CUSTOM_DESC[$ekey]}"; cat="${CUSTOM_CAT[$ekey]}"; chk="${CUSTOM_CHECK[$ekey]}"
+    section "Edit ${name}"; note "Change what you need; Enter keeps the text shown."
+  else
+    section "Add your own tool"; note "Type the name and the command you'd use to install it. Enter on an empty name cancels."
+  fi
+  echo ""
+  while true; do
+    read -rep "$(echo -e "${CYAN}?${NC} Name: ")" -i "$name" name || return 1
+    name="$(_custom_trim "$name")"
+    [ -n "$name" ] || { note "Cancelled — nothing saved."; return 1; }
+    _custom_name_ok "$name" || { warn "Use letters, digits, spaces and . _ + - / ( ), up to 40 characters."; continue; }
+    key="${ekey:-$(_custom_key "$name")}"
+    [ -n "$key" ] || { warn "The name needs at least one letter or digit."; continue; }
+    if dup="$(custom_find_dup "$key" "$name" "" "$ekey")"; then
+      custom_dup_msg "$dup"
+      [ -n "${CUSTOM_CMD[$dup]:-}" ] && note "It's one of your custom tools — change it with: ./${APP_CMD} custom edit $dup"
+      return 1
+    fi
+    break
+  done
+  while true; do
+    cmd=""; n=0
+    while true; do
+      a=""; [ -n "$old_cmd" ] && a="$(sed -n "$((n + 1))p" <<<"$old_cmd")"
+      read -rep "$(echo -e "${CYAN}?${NC} $([ "$n" = 0 ] && echo "Install command" || echo "Next command (Enter = done)"): ")" -i "$a" line || return 1
+      line="$(_custom_trim "$line")"
+      [ -n "$line" ] || break
+      cmd+="${cmd:+$'\n'}$line"; n=$((n + 1))
+    done
+    [ -n "$cmd" ] || { note "Cancelled — nothing saved."; return 1; }
+    if ! a="$(bash -n -c "$cmd" 2>&1)"; then warn "That isn't a valid command: ${a##*: }"; old_cmd="$cmd"; continue; fi
+    break
+  done
+  cmd="$(custom_normalize "$cmd")"
+  a="$(custom_detect "$cmd" "$name")"
+  if [ -n "$ekey" ] && [ "$cmd" = "${CUSTOM_CMD[$ekey]}" ]; then a="$chk"; fi
+  while true; do
+    if [ -z "$a" ]; then
+      note "I can't tell from the command how to check that it's installed."
+      read -rep "$(echo -e "${CYAN}?${NC} Which command does it add (e.g. gobuster), or a file/folder it creates: ")" a || return 1
+      [ -n "$a" ] || { note "Cancelled — nothing saved."; return 1; }
+    elif [ -n "$ekey" ]; then
+      read -rep "$(echo -e "${CYAN}?${NC} Installed when: ")" -i "$a" a || return 1
+      [ -n "$a" ] || continue
+    fi
+    # an edited spec may hold several checks; a plain answer is one command or path
+    [[ "$a" == *:* ]] || a="$(_custom_check_from_answer "$a")"
+    if _custom_check_ok "$a"; then chk="$a"; break; fi
+    warn "Use a command name, a path without spaces (~/…), or apt:package / pipx:app."; a=""
+  done
+  if dup="$(custom_find_dup "$key" "$name" "$chk" "$ekey")"; then custom_dup_msg "$dup"; return 1; fi
+  custom_pick_category "$cat" || { note "Cancelled — nothing saved."; return 1; }
+  cat="$CUSTOM_ANS"
+  read -rep "$(echo -e "${CYAN}?${NC} Short description (optional): ")" -i "$desc" desc || return 1
+  desc="$(printf '%s' "$desc" | tr -d '\000-\037\\')"
+  custom_show "$name" "$key" "$cat" "$desc" "$chk" "$cmd"
+  custom_warnings "$chk" "$cmd"
+  read -rp "$(echo -e "${CYAN}?${NC} Save it? This command runs as shown, with your rights. [Y/n]: ")" a || return 1
+  [[ "$a" =~ ^[Nn]$ ]] && { note "Nothing saved."; return 1; }
+  custom_finish "$key" "$name" "$cat" "$desc" "$chk" "$cmd" || return 1
+  [ "$DRY_RUN" = true ] && return 0
+  if [ -z "$ekey" ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Add it to your personal toolset too (New VM setup installs that)? [y/N]: ")" a || return 0
+    [[ "$a" =~ ^[Yy]$ ]] && cmd_my_toolset add "$key"
+  fi
+  if ! tool_is_installed "$key"; then
+    read -rp "$(echo -e "${CYAN}?${NC} Install it now? [Y/n]: ")" a || return 0
+    [[ "$a" =~ ^[Nn]$ ]] || install_tool "$key"
+  fi
+  return 0
+}
+custom_finish() {  # key name cat desc check cmd — write and reload
+  custom_write "$@" || { error "Couldn't write $CUSTOM_FILE"; return 1; }
+  [ "$DRY_RUN" = true ] && return 0
+  load_custom_tools; SCAN_DIRTY=1
+  [ -n "${CUSTOM_CMD[$1]:-}" ] || { error "Saved, but it didn't load back — check $CUSTOM_FILE"; return 1; }
+  info "$2 saved to ${CUSTOM_FILE/#$HOME/\~} — it's now in ${CATEGORY_LABEL[$3]}."
+}
+
+custom_remove() {  # key — drop it from RedForge (offers to uninstall it first)
+  local key="$1" name="${TOOL_NAME[$1]}" a
+  if tool_is_installed "$key"; then
+    if [ -t 0 ] && [ "$ASSUME_YES" != true ]; then
+      read -rp "$(echo -e "${CYAN}?${NC} ${name} is installed. Uninstall it from this machine too? [y/N]: ")" a || return 1
+      if [[ "$a" =~ ^[Yy]$ ]]; then uninstall_tool "$key"; tool_is_installed "$key" && { warn "Still installed — kept in your list."; return 1; }; fi
+    else note "$name stays installed on this machine — only the RedForge entry goes."; fi
+  fi
+  custom_write "$key" || return 1
+  [ "$DRY_RUN" = true ] && return 0
+  if [[ " $MY_TOOLSET " == *" $key "* ]] && [ "$TOOLSET_CUSTOM" = true ]; then
+    local t keep=(); for t in $MY_TOOLSET; do [ "$t" = "$key" ] || keep+=("$t"); done; save_my_toolset "${keep[@]}"
+  fi
+  state_load
+  [ -n "${ST_METHOD[$key]:-}" ] && { unset "ST_METHOD[$key]" "ST_REF[$key]" "ST_DATE[$key]" "ST_SRC[$key]"; state_save; }
+  load_custom_tools; SCAN_DIRTY=1
+  info "$name removed from RedForge (previous file: ${CUSTOM_FILE/#$HOME/\~}.bak)."
+}
+
+custom_list() {
+  pipx_cache_load
+  local k
+  if [ "${#CUSTOM_KEYS[@]}" -eq 0 ]; then note "No custom tools yet. Add one with: ./${APP_CMD} add-tool"; return 0; fi
+  for k in "${CUSTOM_KEYS[@]}"; do
+    printf '  %s%s%s %s %s[%s %s]%s\n' "$GREEN" "${TOOL_NAME[$k]}" "$NC" "$(tool_status_badge "$k")" "$DIM" "${CUSTOM_CAT[$k]}" "$k" "$NC"
+    printf '%s\n' "${CUSTOM_CMD[$k]}" | sed 's/^/      /'
+  done
+  echo -e "\n  ${DIM}${#CUSTOM_KEYS[@]} custom tool(s) in $CUSTOM_FILE${NC}"
+}
+
+_custom_usage() {
+  error "Usage: ./${APP_CMD} add-tool                 (asks for everything)"
+  echo  "       ./${APP_CMD} add-tool --name \"Gobuster\" --cmd \"sudo apt install -y gobuster\" --category recon"
+  echo  "                          [--desc \"…\"] [--check gobuster|~/path|apt:pkg|pipx:app] [--install] [--yes]"
+  echo  "       ./${APP_CMD} custom [list | edit <tool> | remove <tool> | path]"
+}
+cmd_add_tool() {
+  local name="" cmd="" cat="" desc="" chk="" now=false key dup a
+  if [ $# -eq 0 ]; then
+    [ -t 0 ] || { _custom_usage; return 1; }
+    custom_form; return
+  fi
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name|--cmd|--category|--desc|--check)
+        [ $# -ge 2 ] || { _custom_usage; return 1; }
+        case "$1" in --name) name="$2" ;; --cmd) cmd+="${cmd:+$'\n'}$2" ;; --category) cat="$2" ;; --desc) desc="$2" ;; --check) chk="$2" ;; esac
+        shift 2 ;;
+      --install) now=true; shift ;;
+      *) error "Unknown option: $1 (put the install command in quotes after --cmd)"; _custom_usage; return 1 ;;
+    esac
+  done
+  { [ -n "$name" ] && [ -n "$cmd" ] && [ -n "$cat" ]; } || { error "--name, --cmd and --category are needed."; _custom_usage; return 1; }
+  name="$(_custom_trim "$name")"; _custom_name_ok "$name" || { error "Name: letters, digits, spaces and . _ + - / ( ), up to 40 characters."; return 1; }
+  key="$(_custom_key "$name")"
+  [ -n "${CATEGORY_LABEL[$cat]:-}" ] || { error "Unknown category '$cat'. Categories: ${CATEGORY_KEYS[*]}"; return 1; }
+  a="$(bash -n -c "$cmd" 2>&1)" || { error "The install command isn't valid shell: ${a##*: }"; return 1; }
+  cmd="$(custom_normalize "$cmd")"; desc="$(printf '%s' "$desc" | tr -d '\000-\037\\')"
+  if [ -n "$chk" ]; then [[ "$chk" == *:* ]] || chk="$(_custom_check_from_answer "$chk")"; else chk="$(custom_detect "$cmd" "$name")"; fi
+  [ -n "$chk" ] || { error "Can't tell from the command how to check it's installed — add --check <command it adds, or a path>."; return 1; }
+  _custom_check_ok "$chk" || { error "Check '$chk' isn't valid: a command name, a path without spaces, apt:pkg or pipx:app."; return 1; }
+  if dup="$(custom_find_dup "$key" "$name" "$chk")"; then custom_dup_msg "$dup"; return 1; fi
+  custom_show "$name" "$key" "$cat" "$desc" "$chk" "$cmd"
+  custom_warnings "$chk" "$cmd"
+  if [ "$ASSUME_YES" != true ] && [ "$DRY_RUN" != true ]; then
+    [ -t 0 ] || { warn "Not a terminal — re-run with --yes to save it."; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} Save it? This command runs as shown, with your rights. [Y/n]: ")" a || return 1
+    [[ "$a" =~ ^[Nn]$ ]] && { note "Nothing saved."; return 1; }
+  fi
+  custom_finish "$key" "$name" "$cat" "$desc" "$chk" "$cmd" || return 1
+  if [ "$now" = true ] && [ "$DRY_RUN" != true ]; then install_tool "$key"; fi
+}
+cmd_custom() {
+  local sub="${1:-}" k
+  case "$sub" in
+    "") if ui_interactive; then custom_menu_ui; else custom_list; fi ;;
+    list) custom_list ;;
+    path) echo "$CUSTOM_FILE" ;;
+    add) shift; cmd_add_tool "$@" ;;
+    edit|remove|rm)
+      [ -n "${2:-}" ] || { _custom_usage; return 1; }
+      k="$(resolve_tool_key "$2")" && [ -n "${CUSTOM_CMD[$k]:-}" ] || { error "'$2' isn't one of your custom tools. See: ./${APP_CMD} custom list"; return 1; }
+      if [ "$sub" = edit ]; then
+        [ -t 0 ] || { error "Editing needs a terminal — or edit $CUSTOM_FILE by hand."; return 1; }
+        custom_form "$k"
+      else custom_remove "$k"; fi ;;
+    *) _custom_usage; return 1 ;;
+  esac
+}
+custom_menu_ui() {
+  local start="" k v
+  while true; do
+    ui_reset
+    UI_HDRFN=ui_header_main; UI_TITLE="My custom tools"
+    ui_head "ADD"
+    ui_item "Add a tool…" add "Type a name and the install command (apt, pipx, go install, git clone, or any command). It joins the category you choose, install-all, updates and uninstall." "" ""
+    if [ "${#CUSTOM_KEYS[@]}" -gt 0 ]; then
+      ui_head "YOUR TOOLS"
+      for k in "${CUSTOM_KEYS[@]}"; do
+        if tool_is_installed "$k"; then v="installed"; else v="not installed"; fi
+        ui_item "${TOOL_NAME[$k]}" "t:$k" "${CUSTOM_CMD[$k]//$'\n'/ ; }" "$v" "$([ "$v" = installed ] && echo "$GREEN" || echo "$DIM")"
+      done
+    fi
+    ui_item "Back" back "Saved in ${CUSTOM_FILE/#$HOME/\~}" "" ""
+    UI_HINT="↑↓ move · enter open · esc back"; UI_START="$start"
+    ui_run
+    [ "$UI_RET" = enter ] || return 0
+    start="$UI_PICK"; clear 2>/dev/null || true
+    case "${UI_VAL[$UI_PICK]}" in
+      add) custom_form; pauseenter ;;
+      t:*) custom_tool_ui "${UI_VAL[$UI_PICK]#t:}"; start="" ;;
+      back) return 0 ;;
+    esac
+  done
+}
+custom_tool_ui() {  # key
+  local k="$1"
+  ui_reset
+  UI_HDRFN=ui_header_main; UI_TITLE="${TOOL_NAME[$k]} — ${CATEGORY_LABEL[${CUSTOM_CAT[$k]}]}"
+  ui_head "ACTIONS"
+  if tool_is_installed "$k"; then ui_item "Uninstall" uninstall "Remove it from this machine (shows the plan and asks). It stays in your list." "" ""
+  else ui_item "Install" install "${CUSTOM_CMD[$k]//$'\n'/ ; }" "" ""; fi
+  ui_item "Edit" edit "Change the name, command, check, category or description." "" ""
+  ui_item "Remove from RedForge" remove "Delete it from your list. Asks whether to uninstall it too." "" ""
+  ui_item "Back" back "" "" ""
+  UI_HINT="↑↓ move · enter run · esc back"; UI_START=""
+  ui_run
+  [ "$UI_RET" = enter ] || return 0
+  clear 2>/dev/null || true
+  case "${UI_VAL[$UI_PICK]}" in
+    install) install_tool "$k" ;; uninstall) uninstall_tool "$k" ;;
+    edit) custom_form "$k" ;; remove) custom_remove "$k" ;; back) return 0 ;;
+  esac
+  SCAN_DIRTY=1; pauseenter
+}
+
+# ═════════════════════════════════════════════════════════════════
+# UNFINISHED INSTALLS — retry-failed
+#
+# Every batch (category, toolset, install-all, newvm…) writes the tools it is about to install to
+# pending.list; each one is taken off when it lands. What's left after a failure, Ctrl-C or a
+# reboot is exactly what `retry-failed` installs.
+# ═════════════════════════════════════════════════════════════════
+PENDING_FILE="$STATE_DIR/pending.list"
+pending_keys() { [ -r "$PENDING_FILE" ] && grep -xE '[a-z][a-z0-9_]*' "$PENDING_FILE"; return 0; }
+pending_count() { pending_keys | grep -c .; }
+_pending_write() {  # stdin: keys
+  local tmp; mkdir -p "$STATE_DIR" 2>/dev/null && tmp="$(mktemp "$STATE_DIR/.pending.XXXXXX")" || return 0
+  awk 'NF && !seen[$0]++' > "$tmp"
+  if [ -s "$tmp" ]; then mv -f "$tmp" "$PENDING_FILE"; else rm -f "$tmp" "$PENDING_FILE"; fi
+}
+pending_add() {  # keys… — only those that aren't installed and can be checked
+  [ "$DRY_RUN" = true ] && return 0
+  local k new=()
+  pipx_cache_load
+  for k in "$@"; do
+    [ -n "${TOOL_CHECK[$k]:-}" ] || continue
+    [ "$k" = vm_guest_tools ] && [ -z "$VIRT_TYPE" ] && continue
+    tool_is_installed "$k" || new+=("$k")
+  done
+  [ "${#new[@]}" -gt 0 ] || return 0
+  { pending_keys; printf '%s\n' "${new[@]}"; } | _pending_write
+}
+pending_done() {  # key
+  [ "$DRY_RUN" != true ] && [ -f "$PENDING_FILE" ] && grep -qx -- "$1" "$PENDING_FILE" || return 0
+  pending_keys | { grep -vx -- "$1" || true; } | _pending_write
+}
+cmd_retry() {  # [list|clear]
+  local k c keys=()
+  case "${1:-}" in
+    clear) if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would forget $(pending_count) unfinished tool(s)"; else rm -f "$PENDING_FILE"; info "List of unfinished installs cleared."; fi; return 0 ;;
+    ""|list) ;;
+    *) error "Usage: ./${APP_CMD} retry-failed [list|clear]"; return 1 ;;
+  esac
+  pipx_cache_load
+  while IFS= read -r k; do
+    if [ -z "${TOOL_NAME[$k]:-}" ] || tool_is_installed "$k"; then pending_done "$k"; else keys+=("$k"); fi
+  done < <(pending_keys)
+  if [ "${#keys[@]}" -eq 0 ]; then info "Nothing to retry — no unfinished installs."; return 0; fi
+  step "${#keys[@]} unfinished tool(s):"
+  for k in "${keys[@]}"; do c="$(tool_category "$k")"; echo -e "    ${TOOL_NAME[$k]} ${DIM}[${c}]${NC}"; done
+  if [ "${1:-}" = list ]; then note "Install them with: ./${APP_CMD} retry-failed   (forget them: retry-failed clear)"; return 0; fi
+  report_begin
+  for k in "${keys[@]}"; do install_tool "$k"; done
+  run_report
+}
+
+# ═════════════════════════════════════════════════════════════════
+# EXPORT / IMPORT — take your setup to another machine
+#
+# One .tar.gz with plain text files: custom tools, toolset, shell settings, and the list of
+# installed tools. Import reads only those names, straight out of the archive (nothing is
+# extracted to a path the archive chooses), and puts them through the normal parsers.
+# ═════════════════════════════════════════════════════════════════
+EXPORT_FILES=(custom-tools.conf toolset.conf shell.conf)
+cmd_export() {  # [file]
+  local out="${1:-$HOME/redforge-export-$(date +%Y%m%d).tar.gz}" d f k tmp
+  [ $# -le 1 ] || { error "Usage: ./${APP_CMD} export [file.tar.gz]"; return 1; }
+  [ -d "$out" ] && out="${out%/}/redforge-export-$(date +%Y%m%d).tar.gz"
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would export your custom tools, toolset, shell settings and list of installed tools to $out"; return 0; fi
+  if [ -e "$out" ] && [ "$ASSUME_YES" != true ]; then error "$out already exists — choose another name, or add --yes to replace it."; return 1; fi
+  d="$(mktemp -d)" || return 1
+  printf 'redforge-export 1\nversion %s\ndate %s\n' "$VERSION" "$(date +%F)" > "$d/manifest"
+  for f in "${EXPORT_FILES[@]}"; do [ -r "$STATE_DIR/$f" ] && cat "$STATE_DIR/$f" > "$d/$f"; done
+  pipx_cache_load
+  for k in "${!TOOL_CHECK[@]}"; do tool_is_installed "$k" && echo "$k"; done | sort > "$d/installed.list"
+  # custom commands may contain tokens: keep the file private
+  tmp="$(mktemp "${out}.XXXXXX")" && tar -C "$d" --owner=0 --group=0 --numeric-owner -czf "$tmp" . && mv -f "$tmp" "$out" \
+    || { rm -rf "$d"; [ -n "$tmp" ] && rm -f "$tmp"; error "Couldn't write $out"; return 1; }
+  info "Exported to $out"
+  echo -e "    custom tools: ${#CUSTOM_KEYS[@]} · toolset: $([ "$TOOLSET_CUSTOM" = true ] && echo "$(wc -w <<<"$MY_TOOLSET") tools" || echo "built-in default") · shell settings: $([ -f "$d/shell.conf" ] && echo yes || echo no) · installed tools: $(wc -l < "$d/installed.list")"
+  rm -rf "$d"
+  note "On the other machine: ./${APP_CMD} import $(basename "$out")"
+}
+cmd_import() {  # <file> [--install]
+  local file="" now=false a d f k n=0 real key failed="" keys=() add=() miss=() tkeys=() has_shell=false has_set=false
+  local -A i_name=() i_cat=() i_desc=() i_chk=() i_cmd=()
+  for a in "$@"; do case "$a" in --install) now=true ;; -*) error "Unknown option: $a"; return 1 ;; *) file="$a" ;; esac; done
+  [ -n "$file" ] || { error "Usage: ./${APP_CMD} import <file.tar.gz> [--install] [--yes]"; return 1; }
+  [ -r "$file" ] || { error "Can't read $file"; return 1; }
+  d="$(mktemp -d)" || return 1
+  for f in manifest installed.list "${EXPORT_FILES[@]}"; do
+    tar -xzOf "$file" -- "./$f" 2>/dev/null | head -c 1048576 > "$d/$f"; [ -s "$d/$f" ] || rm -f "$d/$f"
+  done
+  if ! head -1 "$d/manifest" 2>/dev/null | grep -qx 'redforge-export 1'; then rm -rf "$d"; error "$file isn't a RedForge export."; return 1; fi
+  section "Import"
+  note "Made with RedForge $(sed -n 's/^version \([0-9.]*\)$/\1/p' "$d/manifest") on $(sed -n 's/^date \([0-9-]*\)$/\1/p' "$d/manifest")"
+
+  # custom tools: run the file through the normal loader, keep the values, load ours again
+  if [ -f "$d/custom-tools.conf" ]; then
+    real="$CUSTOM_FILE"; chmod 600 "$d/custom-tools.conf"; CUSTOM_FILE="$d/custom-tools.conf"; load_custom_tools
+    for k in "${CUSTOM_KEYS[@]}"; do
+      keys+=("$k"); i_name[$k]="${TOOL_NAME[$k]}"; i_cat[$k]="${CUSTOM_CAT[$k]}"; i_desc[$k]="${CUSTOM_DESC[$k]}"; i_chk[$k]="${CUSTOM_CHECK[$k]}"; i_cmd[$k]="${CUSTOM_CMD[$k]}"
+    done
+    CUSTOM_FILE="$real"; load_custom_tools
+    for k in "${keys[@]}"; do
+      if [ -n "${CUSTOM_CMD[$k]:-}" ]; then
+        [ "${CUSTOM_CMD[$k]}" = "${i_cmd[$k]}" ] || warn "${i_name[$k]}: you already have a custom tool with that name and another command — yours is kept."
+      else add+=("$k"); fi
+    done
+  fi
+  echo -e "  ${BOLD}Custom tools${NC}   ${#add[@]} new"
+  for k in "${add[@]}"; do
+    echo -e "    ${GREEN}${i_name[$k]}${NC} ${DIM}[${i_cat[$k]}]${NC}"; printf '%s\n' "${i_cmd[$k]}" | sed 's/^/        /'
+    custom_warnings "cmd:x" "${i_cmd[$k]}"
+  done
+  if [ -f "$d/toolset.conf" ]; then has_set=true; echo -e "  ${BOLD}Toolset${NC}        $(grep -cE '^[a-z]' "$d/toolset.conf") tools $([ "$TOOLSET_CUSTOM" = true ] && echo "(replaces yours; the old one is kept as toolset.conf.bak)")"; fi
+  if [ -f "$d/shell.conf" ]; then has_shell=true
+    real="$SHELL_CONF"; SHELL_CONF="$d/shell.conf"; shell_conf_load; SHELL_CONF="$real"
+    echo -e "  ${BOLD}Shell${NC}          ${PROMPT_STYLE} · ${PROMPT_THEME} · extras: ${SHELL_EXTRAS_ON:-none}"; fi
+  echo -e "  ${BOLD}Was installed${NC}  $(grep -c . "$d/installed.list" 2>/dev/null || true) tools"
+  if [ "$DRY_RUN" = true ]; then rm -rf "$d"; echo -e "${DIM}[dry-run]${NC} nothing was changed."; return 0; fi
+  if [ "$ASSUME_YES" != true ]; then
+    [ -t 0 ] || { rm -rf "$d"; warn "Not a terminal — re-run with --yes to import this."; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} Import this? Custom commands run as shown when you install them. [y/N]: ")" a
+    [[ "$a" =~ ^[Yy]$ ]] || { rm -rf "$d"; note "Nothing changed."; return 0; }
+  fi
+  for k in "${add[@]}"; do
+    custom_write "$k" "${i_name[$k]}" "${i_cat[$k]}" "${i_desc[$k]}" "${i_chk[$k]}" "${i_cmd[$k]}" && n=$((n + 1)) || failed=1
+  done
+  load_custom_tools
+  if [ "$has_set" = true ]; then
+    while read -r key _; do
+      [[ "$key" =~ ^[a-z][a-z0-9_]*$ ]] || continue
+      if [ -n "${TOOL_NAME[$key]:-}" ]; then tkeys+=("$key"); else warn "Toolset: '$key' isn't in this RedForge — left out."; fi
+    done < "$d/toolset.conf"
+    [ -f "$TOOLSET_FILE" ] && cp -p "$TOOLSET_FILE" "$TOOLSET_FILE.bak"
+    save_my_toolset "${tkeys[@]}" || failed=1
+  fi
+  [ "$has_shell" = true ] && shell_conf_save
+  pipx_cache_load
+  while IFS= read -r key; do
+    [[ "$key" =~ ^[a-z][a-z0-9_]*$ ]] && [ -n "${TOOL_NAME[$key]:-}" ] && ! tool_is_installed "$key" && miss+=("$key")
+  done < <(cat "$d/installed.list" 2>/dev/null)
+  rm -rf "$d"
+  [ -z "$failed" ] || { error "Some settings couldn't be saved to $STATE_DIR"; return 1; }
+  info "Imported: ${n} custom tool(s)$([ "$has_set" = true ] && echo ", toolset")$([ "$has_shell" = true ] && echo ", shell settings")."
+  SCAN_DIRTY=1
+  if [ "$has_shell" = true ]; then
+    a=n; if [ "$now" = true ]; then a=y; elif [ -t 0 ] && [ "$ASSUME_YES" != true ]; then read -rp "$(echo -e "${CYAN}?${NC} Set up the shell with those settings now? [Y/n]: ")" a; fi
+    if [[ "$a" =~ ^[Nn]$ ]]; then note "Set up the shell later with: ./${APP_CMD} shell"
+    else
+      local sf=(--style "$PROMPT_STYLE" --theme "$PROMPT_THEME" --extras "${SHELL_EXTRAS_ON:-none}")
+      [ "$PROMPT_STYLE" = starship ] && sf+=(--preset "$STARSHIP_PRESET")
+      cmd_shell "${sf[@]// /,}"
+    fi
+  fi
+  if [ "${#miss[@]}" -gt 0 ]; then
+    a=n; if [ "$now" = true ]; then a=y; elif [ -t 0 ] && [ "$ASSUME_YES" != true ]; then read -rp "$(echo -e "${CYAN}?${NC} Install the ${#miss[@]} tools the other machine had and this one doesn't? [y/N]: ")" a; fi
+    pending_add "${miss[@]}"
+    if [[ "$a" =~ ^[Yy]$ ]]; then report_begin; for k in "${miss[@]}"; do install_tool "$k"; done; run_report
+    else note "${#miss[@]} tools from the other machine aren't here yet. Install them with: ./${APP_CMD} retry-failed"; fi
+  fi
+}
+
+# ═════════════════════════════════════════════════════════════════
+# SELF-UPDATE — RedForge itself (tools are `update`, the OS is `upgrade`)
+#
+# In a git clone: fast-forward only, and never over local edits. Otherwise: download the main
+# branch from GitHub, check that it parses, keep a backup, swap the files in.
+# ═════════════════════════════════════════════════════════════════
+RF_REPO="A9u3ybaCyb3r/RedForge"
+RF_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}")"
+_self_version() { sed -n 's/^VERSION="\([0-9][0-9.]*\)"$/\1/p' "$1" | head -1; }
+_self_valid() { [ -s "$1" ] && head -1 "$1" | grep -q '^#!.*bash' && [ -n "$(_self_version "$1")" ] && bash -n "$1" 2>/dev/null; }
+_self_ask() {
+  [ "$ASSUME_YES" = true ] && return 0
+  [ -t 0 ] || { warn "Not a terminal — re-run with --yes to update."; return 1; }
+  local a; read -rp "$(echo -e "${CYAN}?${NC} $1 [Y/n]: ")" a || return 1
+  [[ ! "$a" =~ ^[Nn]$ ]] || { note "Nothing changed."; return 1; }
+}
+cmd_self_update() {  # [--check]
+  local check=false dir
+  case "${1:-}" in "") ;; --check) check=true ;; *) error "Usage: ./${APP_CMD} self-update [--check]"; return 1 ;; esac
+  dir="$(dirname "$RF_SELF")"
+  section "Update RedForge"
+  command -v curl >/dev/null 2>&1 || { error "curl is needed: sudo apt install -y curl"; return 1; }
+  if [ -e "$dir/.git" ] && command -v git >/dev/null 2>&1; then _self_update_git "$dir" "$check"; else _self_update_download "$dir" "$check"; fi
+}
+_self_update_git() {
+  local dir="$1" up n tmp ver
+  up="$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || { error "This copy is a git clone, but its branch doesn't follow a remote one. Update it with git."; return 1; }
+  run_step "Checking for a new version" git -C "$dir" fetch --quiet || return 1
+  n="$(git -C "$dir" rev-list --count "HEAD..$up" 2>/dev/null)"
+  [ "${n:-0}" -gt 0 ] || { info "RedForge v${VERSION} is up to date."; return 0; }
+  tmp="$(mktemp)"; git -C "$dir" show "$up:redforge" > "$tmp" 2>/dev/null
+  if ! _self_valid "$tmp"; then rm -f "$tmp"; error "The new version doesn't look right (it doesn't parse) — not updating."; return 1; fi
+  ver="$(_self_version "$tmp")"; rm -f "$tmp"
+  step "v${VERSION} → v${ver}, ${n} new commit(s):"
+  git -C "$dir" log --format='    %h %cs %s' -n 10 "HEAD..$up"
+  [ "$check" = true ] && { note "Update with: ./${APP_CMD} self-update"; return 0; }
+  if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+    error "You have changed files in $dir. Commit them or put them aside (git stash), then run this again — nothing was changed."; return 1
+  fi
+  if [ "$(git -C "$dir" rev-list --count "$up..HEAD")" -gt 0 ]; then error "Your copy has commits GitHub doesn't have. Merge them with git — nothing was changed."; return 1; fi
+  [ "$DRY_RUN" = true ] && { echo -e "${DIM}[dry-run]${NC} would run: git -C $dir merge --ff-only $up"; return 0; }
+  _self_ask "Update now?" || return 1
+  run_step "Updating RedForge" git -C "$dir" merge --ff-only --quiet "$up" || return 1
+  info "RedForge is now v${ver}."
+}
+_self_update_download() {
+  local dir="$1" d new ver bak f files=()
+  d="$(mktemp -d)" || return 1
+  if ! run_step "Downloading the current version" curl -fsSL --retry 3 --max-time 300 -o "$d/rf.tgz" "${REDFORGE_UPDATE_URL:-https://codeload.github.com/${RF_REPO}/tar.gz/refs/heads/main}"; then rm -rf "$d"; return 1; fi
+  mkdir "$d/new"; tar -xzf "$d/rf.tgz" -C "$d/new" --strip-components=1 --no-same-owner 2>/dev/null; new="$d/new"
+  if ! _self_valid "$new/redforge" || [ -L "$new/redforge" ] || [ ! -s "$new/redforge.pins" ]; then rm -rf "$d"; error "The download doesn't look like a working RedForge — not updating."; return 1; fi
+  ver="$(_self_version "$new/redforge")"
+  if [ "$ver" != "$VERSION" ] && [ "$(printf '%s\n%s\n' "$ver" "$VERSION" | sort -V | tail -1)" = "$VERSION" ]; then
+    rm -rf "$d"; info "Your RedForge (v${VERSION}) is newer than the one on GitHub (v${ver}) — nothing to do."; return 0; fi
+  cmp -s "$new/redforge" "$RF_SELF" || files+=(redforge)
+  cmp -s "$new/redforge.pins" "$dir/redforge.pins" || files+=(redforge.pins)
+  [ -d "$new/assets" ] && ! diff -rq "$new/assets" "$dir/assets" >/dev/null 2>&1 && files+=(assets)
+  if [ "${#files[@]}" -eq 0 ]; then rm -rf "$d"; info "RedForge v${VERSION} is up to date."; return 0; fi
+  step "v${VERSION} → v${ver}   changed: ${files[*]}"
+  if [ "$check" = true ]; then rm -rf "$d"; note "Update with: ./${APP_CMD} self-update"; return 0; fi
+  if [ "$DRY_RUN" = true ]; then rm -rf "$d"; echo -e "${DIM}[dry-run]${NC} would replace them in $dir (backup first)"; return 0; fi
+  [ -w "$dir" ] || { rm -rf "$d"; error "Can't write to $dir."; return 1; }
+  _self_ask "Update now? Your settings and custom tools aren't touched." || { rm -rf "$d"; return 1; }
+  bak="$STATE_DIR/backup-v${VERSION}-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$bak" && cp -p "$RF_SELF" "$bak/redforge" && { [ ! -f "$dir/redforge.pins" ] || cp -p "$dir/redforge.pins" "$bak/"; } || { rm -rf "$d"; error "Backup failed — nothing changed."; return 1; }
+  # pins first, script last: each is swapped in with a rename, so this running copy isn't disturbed
+  if [ -d "$new/assets" ]; then mkdir -p "$dir/assets" && cp -r "$new/assets/." "$dir/assets/"; fi
+  for f in redforge.pins redforge; do
+    local to="$dir/$f"; [ "$f" = redforge ] && to="$RF_SELF"
+    if ! { cp "$new/$f" "$to.new" && { [ "$f" != redforge ] || chmod 755 "$to.new"; } && mv -f "$to.new" "$to"; }; then
+      rm -f "$to.new"; cp -p "$bak/redforge.pins" "$dir/redforge.pins" 2>/dev/null
+      rm -rf "$d"; error "Couldn't replace $to. The previous version is in $bak"; return 1
+    fi
+  done
+  rm -rf "$d"
+  info "RedForge is now v${ver}. The previous version is in ${bak/#$HOME/\~}"
 }
 
 # ═════════════════════════════════════════════════════════════════
@@ -6620,6 +7611,7 @@ ui_install_keys() {
   clear 2>/dev/null || true
   _SUMMARY_ACTIVE=1; summary_reset
   local k
+  pending_add "$@"
   for k in "$@"; do install_tool "$k"; done
   print_summary
   _SUMMARY_ACTIVE=""
@@ -7514,6 +8506,7 @@ system_menu_ui() {
     ui_item "Upgrade $(distro_short) (full-upgrade, with plan)" f_upgrade "Preflight, plan (removals, kernel, Python), full-upgrade, cleanup, headers, pipx repair, reboot check." "" ""
     ui_item "Preview the $(distro_short) upgrade" f_upcheck "Refreshes the package lists and shows what an upgrade would change. Changes nothing." "" ""
     ui_item "Re-sync kernel headers + guest additions" f_headers "Sources fix, headers for every installed kernel, apt upgrade, then guest additions — for a VM whose shared folders/clipboard broke." "" ""
+    ui_item "Corrupt zsh history" f_hist "Repairs 'zsh: corrupt history file': backs up ~/.zsh_history, removes the damaged bytes and checks that zsh loads it all." "" ""
     ui_item "Reconfigure timezone" f_tz "" "" ""
     ui_item "Reconfigure keyboard" f_kb "" "" ""
     ui_item "Lin/WinPEAS → /opt" f_peas "Copy linPEAS/winPEAS into /opt." "" ""
@@ -7540,6 +8533,7 @@ system_menu_ui() {
       f_upgrade)  cmd_upgrade; pauseenter ;;
       f_headers)  sys_fix_upgrade; pauseenter ;;
       f_upcheck)  cmd_upgrade --check; pauseenter ;;
+      f_hist)     sys_fix_history; pauseenter ;;
       f_tz)       sys_fix_timezone; pauseenter ;;
       f_kb)       sys_fix_keyboard; pauseenter ;;
       f_peas)     sys_install_peas_opt; pauseenter ;;
@@ -7561,8 +8555,21 @@ tc_summary() {
 }
 
 # ── main menu ──
+move_menu() {
+  local a f
+  section "Move my setup"
+  echo -e "  ${GREEN}1)${NC} Export — save this machine's setup in one file"
+  echo -e "  ${GREEN}2)${NC} Import — load a file made on another machine\n"
+  read -rp "$(echo -e "${CYAN}?${NC} Choice (Enter = cancel): ")" a || return 0
+  case "$a" in
+    1) cmd_export ;;
+    2) read -rep "$(echo -e "${CYAN}?${NC} File: ")" f || return 0
+       [ -n "$f" ] && cmd_import "${f/#\~/$HOME}"; SCAN_DIRTY=1 ;;
+    *) note "Cancelled." ;;
+  esac
+}
 main_menu_ui() {
-  local cat ci ct n inst start="" q
+  local cat ci ct n inst start="" q pend
   while true; do
     scan_tool_counts
     n="$(wc -w <<<"$MY_TOOLSET")"; inst="$(toolset_installed_count)"
@@ -7578,8 +8585,11 @@ main_menu_ui() {
       local col="$DIM"; [ "$ci" -gt 0 ] && col="$YELLOW"; [ "$ci" -eq "$ct" ] && col="$GREEN"
       ui_item "${CATEGORY_LABEL[$cat]}" "cat:$cat" "Browse ${ct} tools — tick several and install them together. ${ci} already installed." "${ci}/${ct}" "$col"
     done
+    ui_item "My custom tools" custom "Add your own tool: type its name and install command, and RedForge installs, checks, updates and removes it like the built-in ones." "$([ "${#CUSTOM_KEYS[@]}" -gt 0 ] && echo "${#CUSTOM_KEYS[@]}" || echo "add one")" "$DIM"
     ui_head "KEEP CURRENT"
     ui_item "Upgrade $(distro_short) (system packages)" sysup "Preflight, apt update, then shows the plan (upgrades, removals, download size, new kernel, Python change) and asks before a full-upgrade. Cleans up, repairs pipx apps and says if a reboot is needed." "" ""
+    pend="$(pending_count)"
+    [ "$pend" -gt 0 ] && ui_item "Finish interrupted installs" retry "Installs the ${pend} tool(s) that failed or were cut short last time." "${pend} left" "$YELLOW"
     ui_item "Check for outdated tools" outdated "Compares what you installed against apt, PyPI, git pins and Go versions. Read-only." "" ""
     ui_item "Update outdated tools" update "Finds outdated tools, then lets you tick which ones to update (apt, pipx, git clones, Go)." "" ""
     ui_head "DEV TOOLCHAINS"
@@ -7592,6 +8602,8 @@ main_menu_ui() {
     ui_item "Preview all styles and themes" styles "Every prompt style, every color theme and the Starship presets, each with a typed command in its colors. Changes nothing — then pick one with 'Shell'." "" ""
     ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
     ui_item "Doctor (environment check)" doctor "Distro, platform, containers, toolchains, Impacket and key dependencies." "" ""
+    ui_item "Move my setup (export / import)" move "Save your custom tools, toolset, shell settings and installed-tools list in one file, or load that file here." "" ""
+    ui_item "Update RedForge itself" selfup "Gets the current version from GitHub: shows what changed, asks, and keeps a backup." "v${VERSION}" "$DIM"
     ui_item "Install EVERYTHING" all "Installs every tool in every category. Takes a long time." "" ""
     ui_item "Uninstall a tool" uninstall "Remove an installed tool (asks first)." "" ""
     ui_item "Help" help "All commands and options." "" ""
@@ -7610,7 +8622,11 @@ main_menu_ui() {
       newvm)     SCAN_DIRTY=1; sys_new_vm_setup; pauseenter ;;
       identity)  identity_menu ;;
       toolset)   toolset_menu_ui ;;
+      custom)    custom_menu_ui ;;
+      retry)     cmd_retry; SCAN_DIRTY=1; start=""; pauseenter ;;
       outdated)  cmd_outdated; pauseenter ;;
+      move)      move_menu; pauseenter ;;
+      selfup)    cmd_self_update; pauseenter ;;
       update)    update_menu_ui ;;
       sysup)     cmd_upgrade; SCAN_DIRTY=1; pauseenter ;;
       dev)       toolchain_menu_ui; SCAN_DIRTY=1 ;;
@@ -7696,6 +8712,8 @@ main_menu() {
     _mrow T "My toolset (install / list)"   O "Outdated tools check"
     _mrow P "Update outdated tools"          K "Upgrade $(distro_short) (system)"
     _mrow L "Dev toolchains (pipx/Go/Rust/Nim)" V "Preview the system upgrade"
+    _mrow + "Add your own tool"              J "My custom tools (list)"
+    _mrow W "Finish interrupted installs ($(pending_count))" X "Move my setup (export / import)"
 
     echo -e "\n${CYAN}TOOL CATEGORIES${NC}"
     i=1
@@ -7726,6 +8744,10 @@ main_menu() {
       [Vv]) cmd_upgrade --check; pauseenter ;;
       [Ll]) tc_status; cmd_toolchain_help; pauseenter ;;
       [Uu]) menu_uninstall; SCAN_DIRTY=1; pauseenter ;;
+      '+') custom_form; pauseenter ;;
+      [Ww]) cmd_retry; SCAN_DIRTY=1; pauseenter ;;
+      [Xx]) move_menu; pauseenter ;;
+      [Jj]) custom_list; pauseenter ;;
       [Ff]) SCAN_DIRTY=1; report_begin; sys_fix_missing; run_report; pauseenter ;;
       [Gg]) SCAN_DIRTY=1; sys_vm_guest_tools; pauseenter ;;
       [Ee]) SCAN_DIRTY=1; sys_enable_root_login; pauseenter ;;
@@ -8360,6 +9382,7 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] &
   esac
 fi
 
+load_custom_tools
 load_my_toolset
 
 case "${1:-}" in
@@ -8370,13 +9393,7 @@ case "${1:-}" in
   update) shift; cmd_update "$@" ;;
   state) shift; cmd_state "$@" ;;
   pins) shift; cmd_pins "$@" ;;
-  uninstall|remove)
-    banner
-    if [ -n "${3:-}" ]; then t="$3"; [[ " ${CATEGORY_TOOLS[$2]:-} " == *" $t "* ]] || { error "'$t' is not a tool in category '$2'."; exit 1; }
-    else t="${2:-}"; fi
-    [ -n "$t" ] || { error "Usage: ./${APP_CMD} uninstall <tool>  (or <category> <tool>) [--yes] [--dry-run]"; exit 1; }
-    [ -n "${TOOL_NAME[$t]:-}" ] || { error "Unknown tool: $t — see './${APP_CMD} list'"; exit 1; }
-    uninstall_tool "$t" ;;
+  uninstall|remove) shift; banner; cmd_uninstall "$@" ;;
   list) list_all ;;
   version|-V|--version) echo "${APP_NAME} v${VERSION}" ;;
   doctor|status) cmd_doctor ;;
@@ -8385,27 +9402,7 @@ case "${1:-}" in
   install-all)
     banner
     install_everything ;;
-  install)
-    banner
-    if [ -z "${2:-}" ]; then
-      error "Usage: install <category> [tool]"
-      exit 1
-    fi
-    if [ -z "${CATEGORY_TOOLS[$2]:-}" ]; then
-      error "Unknown category: $2 — see './${APP_CMD} list'"
-      exit 1
-    fi
-    if [ -n "${3:-}" ]; then
-      if [[ " ${CATEGORY_TOOLS[$2]} " != *" $3 "* ]]; then
-        error "'$3' is not a tool in category '$2'."
-        echo -e "${DIM}Tools in ${2}: ${CATEGORY_TOOLS[$2]}${NC}"
-        exit 1
-      fi
-      install_tool "$3"
-    else
-      install_category "$2"
-    fi
-    ;;
+  install) shift; banner; cmd_install "$@" ;;
   shell)
     case "${2:-}" in
       restore) cmd_shell_restore ;;
@@ -8420,7 +9417,13 @@ case "${1:-}" in
   newvm|new-vm|newsystem) banner; sys_new_vm_setup ;;
   hardware|hw)    banner; sys_baremetal_setup ;;
   fix-missing)    banner; report_begin; sys_fix_missing; run_report ;;
+  retry-failed|retry) shift; banner; cmd_retry "$@" ;;
+  export) shift; cmd_export "$@" ;;
+  import) shift; cmd_import "$@" ;;
+  self-update|selfupdate) shift; cmd_self_update "$@" ;;
   my-toolset|mytoolset) shift; cmd_my_toolset "$@" ;;
+  add-tool|addtool) shift; cmd_add_tool "$@" ;;
+  custom|custom-tools) shift; cmd_custom "$@" ;;
   vm-tools|guest-tools) banner; sys_vm_guest_tools ;;
   fix) banner; shift; cmd_fix "$@" ;;
   mirror)         banner; sys_mirror_speedtest ;;

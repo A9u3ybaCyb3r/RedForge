@@ -39,6 +39,9 @@ static_tests() {
   section "static checks"
   if bash -n "$RF" 2>/tmp/rf-syntax.$$; then ok "bash -n redforge"; else nok "bash -n redforge" "$(cat /tmp/rf-syntax.$$)"; fi
   rm -f /tmp/rf-syntax.$$
+  if [ "$RF" = "$ROOT/redforge" ] && [ -d "$ROOT/src" ]; then
+    OUT="$(bash ci/build.sh --check 2>&1)" && ok "redforge is built from the current src/" || nok "redforge is built from the current src/" "$OUT"
+  fi
   for f in ci/*.sh; do bash -n "$f" && ok "bash -n $f" || nok "bash -n $f"; done
   if command -v shellcheck >/dev/null 2>&1; then
     OUT="$(shellcheck -f gcc -S warning "$RF" ci/*.sh ci/helpers/*.sh 2>&1)"
@@ -103,7 +106,7 @@ PY
   OUT="$(rf search zzzz-no-such-tool)"; assert_has "search with no match says so" 'No tools match'
   OUT="$(rf outdat 2>&1)";        assert_has  "typo suggests the right command" 'Did you mean.*outdated'
   OUT="$(rf install nosuchcat)";  assert_has  "unknown category is rejected" 'Unknown category'
-  OUT="$(rf install osint nosuchtool)"; assert_has "tool outside the category is rejected" "not a tool in category"
+  OUT="$(rf install osint nosuchtool)"; assert_has "an unknown tool is rejected" "Unknown tool"
   OUT="$(rf uninstall nosuchtool)";     assert_has "uninstall of an unknown tool is rejected" 'Unknown tool'
   rf install nosuchcat >/dev/null; [ $? -ne 0 ] && ok "bad input exits non-zero" || nok "bad input exits non-zero"
 
@@ -224,6 +227,101 @@ PY
   OUT="$(rf shell --style bogus)"; assert_has "shell rejects an unknown style" 'Unknown style'
   OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
   OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
+
+  section "custom tools (add-tool)"
+  while read -r l; do case "$l" in PASS*) ok "add-tool: ${l#PASS }" ;; FAIL*) nok "add-tool: ${l#FAIL }" ;; esac
+  done < <(bash ci/helpers/custom-detect.sh "$RF" 2>&1)
+  # shellcheck disable=SC2088   # the literal ~ is what a user would pass; redforge expands it
+  local hbin='~/.local/bin/rfhello'
+  local cf="$T/.config/redforge/custom-tools.conf" hello='mkdir -p ~/.local/bin && printf "#!/bin/sh\necho hi\n" > ~/.local/bin/rfhello && chmod +x ~/.local/bin/rfhello'
+  # a sudo that never asks, so real (non-dry-run) installs below can't prompt or touch the system
+  mkdir -p "$T/sbin"; printf '#!/bin/sh\n[ "$1" = fuser ] && exit 1   # no apt lock held\nexit 0\n' > "$T/sbin/sudo"; chmod +x "$T/sbin/sudo"
+  rfs() { PATH="$T/sbin:$PATH" rf "$@"; }
+  OUT="$(rf add-tool)"; assert_has "add-tool without a terminal shows the one-line form" 'Usage: .*add-tool'
+  OUT="$(rf add-tool --name Gobuster --cmd 'sudo apt install -y gobuster' --category recon --yes)"
+  assert_has "add-tool: a built-in tool (gobuster) is recognised, not duplicated" 'already has this tool: Gobuster'
+  OUT="$(rf add-tool --name 'My brute' --cmd 'sudo apt install -y gobuster' --category recon --yes)"
+  assert_has "add-tool: the same package under another name is recognised too" 'already has this tool: Gobuster'
+  [ ! -e "$cf" ] && ok "add-tool: refusals write nothing" || nok "add-tool: refusals write nothing" "$(cat "$cf")"
+  OUT="$(rf --dry-run add-tool --name 'RF Hello' --cmd "$hello" --check "$hbin" --category web)"
+  assert_has "add-tool --dry-run says what it would save" 'would save \[rf_hello\]'
+  [ ! -e "$cf" ] && ok "add-tool --dry-run writes nothing" || nok "add-tool --dry-run writes nothing"
+  OUT="$(rf add-tool --name 'RF Hello' --cmd "$hello" --check "$hbin" --category web)"; assert_has "add-tool without --yes on a non-terminal refuses" 're-run with --yes'
+  OUT="$(rf add-tool --name X1 --cmd 'echo "oops' --category web --yes)"; assert_has "add-tool rejects a broken command" "isn't valid shell"
+  OUT="$(rf add-tool --name X1 --cmd 'make install' --category web --yes)"; assert_has "add-tool asks for --check when it can't tell" 'add --check'
+  OUT="$(rf add-tool --name X1 --cmd 'pipx install x1' --category nope --yes)"; assert_has "add-tool rejects an unknown category" 'Unknown category'
+  OUT="$(rf add-tool --name X1 --cmd 'curl -fsSL https://x.invalid/i.sh | bash' --check x1 --category web --dry-run)"; assert_has "add-tool warns about curl | bash" 'straight from the internet'
+  OUT="$(rfs add-tool --name 'RF Hello' --cmd "$hello" --check "$hbin" --category web --desc 'Says hi' --yes)"
+  assert_has "add-tool saves the tool" "RF Hello saved to .*Web & File Transfer"
+  [ "$(stat -c %a "$cf")" = 600 ] && ok "custom-tools.conf is private (600)" || nok "custom-tools.conf mode" "$(ls -l "$cf")"
+  OUT="$(rf list)";                 assert_has "custom tool is listed in its category, marked custom" 'RF Hello .*not installed.*\[custom\] Says hi'
+  OUT="$(rf --dry-run install web)"; assert_has "category install includes it" '\[dry-run\] Installing RF Hello \(custom\)'
+  OUT="$(rf --strict install web rf_hello)"; assert_has "--strict refuses a custom command it can't verify" 'refused by --strict'
+  OUT="$(rfs install web rf_hello)"; [ "$("$T/.local/bin/rfhello" 2>/dev/null)" = hi ] && ok "a custom tool really installs" || nok "a custom tool really installs" "$OUT"
+  OUT="$(rf install web rf_hello)"; assert_has "second install skips it" 'already installed'
+  grep -q '^rf_hello' "$T/.config/redforge/installed.tsv" && ok "install state records it" || nok "install state records it"
+  OUT="$(rf my-toolset add rf_hello)"; assert_has "it can join my-toolset" 'Added RF Hello'
+  OUT="$(rf my-toolset list)";      assert_has "my-toolset keeps it across runs" 'RF Hello'
+  OUT="$(rfs --yes uninstall rf_hello)"; [ ! -e "$T/.local/bin/rfhello" ] && ok "uninstall removes it" || nok "uninstall removes it" "$OUT"
+  OUT="$(rfs add-tool --name BadCheck --cmd 'true' --check nosuchcmd9 --category web --yes --install)"; assert_has "a wrong check is reported after install" "doesn't find it"
+  OUT="$(rfs add-tool --name Fails --cmd 'echo boom; false' --check nosuchcmd8 --category web --yes --install)"; assert_has "a failing command shows its output" 'boom'
+  # hand-edited file: comments and broken blocks survive, and never stop the script
+  printf '\n# my note\n[empty]\n[broken]\nname = Broken\ncategory = nope\ncheck = cmd:x\ninstall = x\n[netexec]\ncategory = ad\ncheck = cmd:zz\ninstall = touch %s/pwned\n[evil;id]\ncategory = web\ncheck = cmd:x$(touch %s/pwned)\ninstall = x\n' "$T" "$T" >> "$cf"
+  OUT="$(rf custom list)"
+  assert_has "a broken block is reported" "\[broken\] unknown category"
+  assert_lacks "broken blocks cause no script errors" "$BAD_PATTERN"
+  assert_has "a built-in tool can't be overridden from the file" '\[netexec\] RedForge has this tool built in'
+  assert_has "the good tools still load" 'RF Hello'
+  [ ! -e "$T/pwned" ] && ok "loading the file runs nothing in it" || nok "loading the file ran a command"
+  OUT="$(rf custom remove badcheck)"; assert_has "custom remove works" 'BadCheck removed'
+  grep -q '# my note' "$cf" && grep -q '^\[broken\]' "$cf" && ! grep -q '^\[badcheck\]' "$cf" && ok "remove touches only its own block" || nok "remove touches only its own block" "$(cat "$cf")"
+  OUT="$(rf custom remove rf_hello)"; ! grep -q rf_hello "$T/.config/redforge/toolset.conf" && ok "remove also takes it out of my-toolset" || nok "remove also takes it out of my-toolset"
+  OUT="$(rf custom remove netexec)"; assert_has "custom remove refuses a built-in tool" "isn't one of your custom tools"
+  chmod 666 "$cf"; OUT="$(rf custom list)"; assert_has "a world-writable file is ignored" 'file ignored'
+  rm -f "$cf" "$cf.bak"; rf my-toolset reset >/dev/null
+
+  section "fix history (corrupt ~/.zsh_history)"
+  local h="$T/.zsh_history"
+  OUT="$(rf fix history)"; assert_has "fix history without a history file is fine" 'nothing to fix'
+  printf ': 1:0;first\n\0\0\0: 2:0;sudo ./x.sh\n\0\0\n: 3:0;echo caf\303\251 \\\n  second line\n: 4:0;mid\0dle\n: 5:0;last\n' > "$h"; cp "$h" "$T/hist.orig"
+  printf ': 1:0;first\n: 2:0;sudo ./x.sh\n: 3:0;echo caf\303\251 \\\n  second line\n: 4:0;middle\n: 5:0;last\n' > "$T/hist.want"
+  OUT="$(rf fix history --check)"; assert_has "fix history --check reports the corruption" 'corrupt: 6 NUL'
+  OUT="$(rf doctor)"; assert_has "doctor reports it and names the fix" 'zsh history .*corrupt .*fix history'
+  OUT="$(rf --dry-run fix history)"; assert_has "dry-run says what it would do" 'would back up'
+  cmp -s "$h" "$T/hist.orig" && [ "$(ls -d "$h"* | wc -l)" = 1 ] && ok "check, doctor and dry-run change nothing" || nok "check, doctor and dry-run change nothing"
+  OUT="$(rf fix history)"
+  cmp -s "$h" "$T/hist.want" && ok "fix history keeps every command (also multi-line and accented)" || nok "fix history result" "$OUT"$'\n'"$(cat -A "$h")"
+  cmp -s "$h".corrupt-backup-* "$T/hist.orig" && [ "$(stat -c %a "$h" "$h".corrupt-backup-* | sort -u)" = 600 ] && ok "the original is backed up; both files are private" || nok "history backup" "$(ls -la "$T")"
+  assert_lacks "fix history has no runtime errors" "$BAD_PATTERN"
+  OUT="$(rf fix history)"; assert_has "a second run finds it healthy" 'is healthy'
+  [ "$(ls -d "$h"* | wc -l)" = 2 ] && ok "no temporary files are left behind" || nok "no temporary files are left behind" "$(ls -a "$T")"
+  OUT="$(rf fix history --reset)"; [ -s "$h" ] && ok "--reset without --yes on a non-terminal refuses" || nok "--reset without --yes" "$OUT"
+  OUT="$(rf --yes fix history --reset)"; [ -e "$h" ] && [ ! -s "$h" ] && ok "--reset starts empty" || nok "--reset starts empty" "$OUT"
+  rm -f "$h"* "$T"/hist.*
+
+  section "tool names, speed, safety"
+  OUT="$(rf --dry-run install gobuster)";   assert_has "install takes just a tool name" 'Checking Gobuster'
+  OUT="$(rf --dry-run install CERTIPY-ad rustscan)"
+  assert_has "install takes a package name in any case" 'Checking Certipy'; assert_has "install takes several tools" 'Checking RustScan'
+  OUT="$(rf --dry-run install gobuster nosuchtool)"; assert_lacks "one wrong name: nothing is installed" 'Checking'
+  OUT="$(rf --dry-run install blood)";   assert_has "part of a name lists the candidates" 'BloodyAD.*\(bloodyad, in ad\)'
+  assert_lacks "part of a name installs nothing" 'Checking'
+  OUT="$(rf --dry-run install ad gobuster)"; assert_has "wrong category says where the tool is" "it's in 'recon'"
+  OUT="$(rf --dry-run uninstall 'RustScan')"; assert_has "uninstall takes the name shown in the menu" 'RustScan'; assert_lacks "uninstall by name is not 'unknown'" 'Unknown'
+  # count the slow calls instead of timing them
+  local e; mkdir -p "$T/cnt"
+  for e in podman docker pipx; do printf '#!/bin/sh\necho "%s $*" >> "%s/cnt/log"\ncase "$1" in *version) echo "%s version 9.9";; list) echo "netexec 1.0";; esac\n' "$e" "$T" "$e" > "$T/cnt/$e"; chmod +x "$T/cnt/$e"; done
+  PATH="$T/cnt:$PATH" rf --version >/dev/null; ! grep -q ' info' "$T/cnt/log" && ok "startup doesn't run docker/podman info" || nok "startup doesn't run docker/podman info" "$(cat "$T/cnt/log")"
+  : > "$T/cnt/log"; OUT="$(PATH="$T/cnt:$PATH" rf list)"; [ "$(grep -c '^pipx list' "$T/cnt/log")" = 1 ] && ok "list asks pipx once" || nok "list asks pipx once" "$(cat "$T/cnt/log")"
+  assert_has "list still sees pipx tools" 'NetExec .*installed'
+  OUT="$(PATH="$T/cnt:$PATH" rf doctor)"; assert_has "doctor still shows the engine status" 'Podman .*9\.9 \(ready\)'
+  rm -rf "$T/cnt"
+  while read -r l; do case "$l" in PASS*) ok "${l#PASS }" ;; FAIL*) nok "${l#FAIL }" ;; esac
+  done < <(bash ci/helpers/safety.sh "$RF" 2>&1)
+
+  section "retry-failed, export/import, self-update"
+  while read -r l; do case "$l" in PASS*) ok "${l#PASS }" ;; FAIL*) nok "${l#FAIL }" ;; esac
+  done < <(bash ci/helpers/move-retry-update.sh "$RF" 2>&1)
 
   section "identity: leftover /home/<old> paths"
   OUT="$(rf --dry-run identity fix-paths 'Bad User')"; assert_has "fix-paths rejects an invalid username" "isn't a valid username"

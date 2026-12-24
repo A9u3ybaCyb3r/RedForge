@@ -30,9 +30,13 @@ apt-get install -y -qq --no-install-recommends git curl ca-certificates python3 
 
 # ── 1. test suite ─────────────────────────────────────────────
 echo; echo "── test suite (static + cli + ui) ──"
-cd /rf && OUT="$(bash ci/run-tests.sh 2>&1)"; rc=$?
+cd /rf || exit 2
+SUITE="$(mktemp -d)"; pids=(); rc=0   # the groups don't share anything, so run them side by side
+for g in static cli ui; do bash ci/run-tests.sh "$g" > "$SUITE/$g" 2>&1 & pids+=($!); done
+for g in "${pids[@]}"; do wait "$g" || rc=1; done
+OUT="$(cat "$SUITE/static" "$SUITE/cli" "$SUITE/ui")"; rm -rf "$SUITE"
 echo "$OUT" | grep -E '^NOT OK|^ok     - ui_tests|^passed' ; echo "$OUT" | grep -A12 '^NOT OK' | head -60
-[ "$rc" -eq 0 ] && ok "test suite: $(echo "$OUT" | grep '^passed' | tr -s ' ')" || nok "test suite failed"
+[ "$rc" -eq 0 ] && ok "test suite: $(echo "$OUT" | grep '^passed' | tr -s ' ' | paste -sd ';')" || nok "test suite failed"
 cd /
 
 # ── 2. identity ───────────────────────────────────────────────
@@ -167,11 +171,35 @@ else
   nok "wallpaper test needs xfconf + dbus-run-session (apt install failed)"
 fi
 
+# ── 2d. custom tools: real installs of tools RedForge doesn't ship, one per install method
+echo; echo "── custom tools: apt, pipx from git, git clone ──"
+OUT="$(as "$NEW" "bash $RF add-tool --name Cowsay --cmd 'apt install cowsay' --category system --install --yes" | strip)"
+dpkg -s cowsay >/dev/null 2>&1 && ok "custom apt tool: 'apt install cowsay' added and installed" || nok "custom apt tool" "$OUT"
+OUT="$(as "$NEW" "bash $RF add-tool --name 'Sample Project' --cmd 'pipx install git+https://github.com/pypa/sampleproject' --category web --install --yes" | strip)"
+as "$NEW" "pipx list --short" 2>/dev/null | grep -q '^sampleproject' && ok "custom pipx tool from git installed" || nok "custom pipx tool" "$OUT"
+OUT="$(as "$NEW" "bash $RF add-tool --name Hello-World --cmd 'git clone https://github.com/octocat/Hello-World' --category web --install --yes" | strip)"
+[ -d "/home/$NEW/Desktop/Tools/Hello-World/.git" ] && ok "custom git tool cloned into ~/Desktop/Tools" || nok "custom git tool" "$OUT"
+OUT="$(as "$NEW" "bash $RF outdated --all web" | strip)"
+grep -qE 'Sample Project +pipx .*current' <<<"$OUT" && grep -qE 'Hello-World +git .*current' <<<"$OUT" && ok "outdated: both are current right after installing" || nok "outdated on custom tools" "$OUT"
+as "$NEW" "git -C ~/Desktop/Tools/Hello-World checkout -q --detach HEAD~1"
+OUT="$(as "$NEW" "bash $RF --yes update hello_world" | strip)"
+grep -q 'Updated: 1' <<<"$OUT" && ok "update brings a custom git tool forward" || nok "update custom git tool" "$OUT"
+OUT="$(as "$NEW" "bash $RF --yes uninstall cowsay; bash $RF --yes uninstall sample_project; bash $RF --yes uninstall hello_world" | strip)"
+! dpkg -s cowsay 2>/dev/null | grep -q 'ok installed' && [ ! -e "/home/$NEW/Desktop/Tools/Hello-World" ] && ! as "$NEW" "pipx list --short" 2>/dev/null | grep -q '^sampleproject' \
+  && ok "uninstall removes all three" || nok "uninstall custom tools" "$OUT"
+for c in cowsay sample_project hello_world; do as "$NEW" "bash $RF custom remove $c" >/dev/null; done
+grep -q '^\[' "/home/$NEW/.config/redforge/custom-tools.conf" && nok "custom remove empties the list" "$(cat "/home/$NEW/.config/redforge/custom-tools.conf")" || ok "custom remove empties the list"
+
 # ── 3. shell: Starship + every extra, real installs ───────────
 echo; echo "── shell: Starship + extras on $NEW ──"
 OUT="$(as "$NEW" "bash $RF shell --style starship --theme matrix --extras helpers,zoxide,eza,atuin" | strip)"
 echo "$OUT" | grep -E '✖|▲|Prompt:' | sed 's/^/   /'
-for c in starship zoxide eza atuin rlwrap; do chk "$c installed" command -v "$c"; done
+for c in starship zoxide eza rlwrap; do chk "$c installed" command -v "$c"; done
+# atuin comes and goes in the repos: either it's installed, or it's announced and really left out
+if command -v atuin >/dev/null || apt-cache show atuin >/dev/null 2>&1; then chk "atuin installed" command -v atuin
+elif grep -q "atuin isn't available in this distro's apt repos" <<<"$OUT" && ! grep -q 'extras:.*atuin' <<<"$OUT" \
+  && grep -qx 'EXTRAS="helpers zoxide eza"' "/home/$NEW/.config/redforge/shell.conf" && ! grep -q 'atuin init' "/home/$NEW/.zshrc"; then ok "atuin not in this distro's repos — announced and skipped"
+else nok "atuin skipped cleanly" "$OUT"; fi
 { command -v bat || command -v batcat; } >/dev/null && ok "bat installed" || nok "bat installed"
 if command -v starship >/dev/null; then
   grep -q 'STYLE="starship"' "/home/$NEW/.config/redforge/shell.conf" && ok "Starship chosen and saved" || nok "Starship saved" "$OUT"
@@ -188,7 +216,7 @@ if command -v starship >/dev/null; then
   OUT="$(as "$NEW" "TERM=xterm-256color zsh -i -c 'print -r -- \"PROMPT=\$PROMPT\"; whence -w z ll _atuin_preexec; echo; starship prompt'" | strip)"
   grep -q 'PROMPT=.*starship prompt' <<<"$OUT" && grep -q 'z: function' <<<"$OUT" && ok "zsh loads Starship (PROMPT runs starship) and zoxide" || nok "zsh loads Starship/zoxide" "$OUT"
   grep -q 'll: alias' <<<"$OUT" && ok "eza aliases active" || nok "eza aliases" "$OUT"
-  grep -q '_atuin_preexec: function' <<<"$OUT" && ok "atuin bound in zsh" || nok "atuin bound" "$OUT"
+  ! command -v atuin >/dev/null || { grep -q '_atuin_preexec: function' <<<"$OUT" && ok "atuin bound in zsh" || nok "atuin bound" "$OUT"; }
   grep -q '~' <<<"$OUT" && ok "Starship prompt renders" || nok "Starship prompt renders" "$OUT"
 else
   grep -q "keeping the Classic prompt" <<<"$OUT" && ok "no Starship package here — falls back to Classic cleanly" || nok "starship fallback" "$OUT"

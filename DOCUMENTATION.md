@@ -1561,7 +1561,7 @@ the old look is the `classic` style in the `kali-red` theme, which is the defaul
 | `PROMPT_STYLES` | `classic exegol hud minimal powerline starship` | labels/descriptions in `PROMPT_STYLE_LABEL` / `PROMPT_STYLE_DESC` |
 | `PROMPT_THEMES` | `kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night` | `PROMPT_THEME_COLORS[theme]` = 10 colors: frame user host path accent skull error, then for Powerline/Starship segment-1 bg, segment-1 text, segment-2 bg (zsh names or 256-color numbers) |
 | `STARSHIP_PRESETS` | `redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font` | `redforge` = `starship_theme_toml <theme>` (generated from the RedForge theme); the rest come from `starship preset <name>` on stdout. (`-o <file>` refuses an existing file, which broke previews and re-applying in 3.3.0.) |
-| `SHELL_EXTRAS` | `helpers zoxide eza atuin` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS` |
+| `SHELL_EXTRAS` | `helpers zoxide eza atuin` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS`; `shell_drop_missing_extras` turns off zoxide/eza/atuin when the tool isn't there after the install step |
 
 The choice is stored in `~/.config/redforge/shell.conf` (`STYLE=`, `THEME=`,
 `STARSHIP=`, `EXTRAS=`). `shell_conf_load` parses it as plain `KEY="value"`
@@ -2754,6 +2754,57 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   Tests: `ci/helpers/terminal-ini.sh` runs the real functions on a scratch
   ini with a fake `qterminal` process (closed → written at once; open →
   written right after it exits); cli dry-run tests; UI test.
+  **Source layout — 3.5.0:** edit `src/*.sh`, not `redforge`. `ci/build.sh`
+  joins them in name order (the numbers) and the static tests fail when the two
+  differ. The split is purely textual, so everything below about the single
+  script still holds.
+  **Retry, move, self-update — 3.5.0:** batches call `pending_add` before they
+  start and `install_tool` calls `pending_done` once the tool's check passes, so
+  `pending.list` is right even after Ctrl-C or a reboot (`cmd_retry`).
+  `cmd_export`/`cmd_import` move plain text files in a .tar.gz; import streams
+  only known names out of the archive (`tar -xO`), runs them through the normal
+  parsers, never overwrites a custom tool, and queues missing tools for
+  `retry-failed`. `cmd_self_update` fast-forwards a git clone, or downloads the
+  main branch, requires `bash -n` to pass, refuses older versions, keeps a
+  backup and swaps files in by rename. Also fixed: batch summaries counted a
+  freshly installed pipx tool as failed (stale pipx cache).
+  Tests: `ci/helpers/move-retry-update.sh`.
+  **Speed, names, safety — 3.5.0:** `detect_containers` only reads versions;
+  `detect_container_status` (slow `docker info`/`podman info`) runs once, and
+  only for `doctor`, the plain dashboard and the engine installer.
+  `pipx_cache_load` fills the pipx cache before loops that call
+  `tool_status_badge` in `$(…)`, where a cache would be lost.
+  `cmd_install`/`cmd_uninstall` take tool names through `resolve_tool_key`
+  (key, name, then package/command; ambiguous = refused with suggestions) and
+  check every name before installing. Wallpaper restore hands the saved value
+  to `gsettings` as is (no `eval`), and the VirtualBox additions installer
+  runs from a private `mktemp -d` folder instead of a fixed /tmp name.
+  **zsh history repair — 3.5.0** (`fix history`, `sys_fix_history`): zsh stops
+  loading at the first NUL byte. The check runs `fc -R` under `zsh -f` with
+  `SAVEHIST=0`, because `zsh -ic` rewrites the file on exit and drops the
+  damaged entries. The repair works on a copy in the same folder (mode 600,
+  never /tmp), falls back to `strings`, only replaces the file once zsh loads
+  the copy, and starts over if another shell wrote meanwhile. `doctor` reports
+  a corrupt history; new shell setups set `HIST_FCNTL_LOCK`.
+  **Custom tools — 3.5.0** (`add-tool`, `custom`, menu "My custom tools"):
+  `load_custom_tools` runs just before `load_my_toolset` and overlays
+  `~/.config/redforge/custom-tools.conf` on `TOOL_NAME`/`TOOL_DESC`/
+  `TOOL_CHECK`/`CATEGORY_TOOLS`, so every feature that walks those tables
+  picks the tools up unchanged; `_install_tool_impl` calls `custom_install`
+  instead of `install_<key>` for them. The file is INI-style and parsed as
+  data, never sourced: keys must be `[a-z][a-z0-9_]*`, checks are limited to
+  `apt: pipx: cmd: file:` with a safe character set, built-in keys win, bad
+  blocks are reported and skipped, and the file is ignored when it belongs to
+  another user or is world-writable. Install lines run with
+  `env -C "$TOOLS_DIR" bash -eo pipefail -c`. `custom_normalize` adds `sudo`
+  and `-y` to apt; `custom_detect` derives the check from the last installing
+  step; `custom_find_dup` compares key, name and check with every tool.
+  `custom_write` replaces one block and keeps the rest of the file (mode 600,
+  previous version in `.bak`). For custom pipx tools installed from git,
+  `outdated` reads the built commit from pip's `direct_url.json`. Tests:
+  `ci/helpers/custom-detect.sh` (table of commands → checks), a full
+  lifecycle in the cli tests, `t_custom_tools` in the UI tests, and real
+  apt/pipx/git installs with update and uninstall in the container e2e.
   **Tool reference** (`docs/manual/tools/tool-reference.md`): per tool — a
   one-line install check rendered from its `TOOL_CHECK` spec (apt → `dpkg -s`,
   pipx → `pipx list --short` with PEP 503 names, cmd → `command -v`, file →
