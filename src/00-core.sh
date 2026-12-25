@@ -458,7 +458,7 @@ check_tool() {
 # /usr/share, not a binary) — used by preflight_shell below.
 check_pkg() {
   local pkg="$1"
-  dpkg -s "$pkg" &>/dev/null && return 0
+  is_installed_apt "$pkg" && return 0
   warn "Package '${pkg}' not installed — installing"
   apt_install "$pkg"
 }
@@ -568,7 +568,8 @@ _sudo_cleanup() {
 #   is_installed_pipx <package>   pipx's package list
 #   is_installed_cmd <command>    anything already on $PATH
 #   is_installed_file <path>      a specific file/binary/directory exists
-is_installed_apt()  { dpkg -s "$1" &>/dev/null; }
+# "dpkg -s" also succeeds for a removed package whose config files are still there
+is_installed_apt()  { [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 is_installed_pipx() {
   # pipx prints PEP 503-normalized package names (lowercase, with runs
   # of -, _ and . collapsed to a single -). Normalize the query the same

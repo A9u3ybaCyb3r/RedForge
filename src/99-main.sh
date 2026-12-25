@@ -71,10 +71,12 @@ case "${1:-}" in
   shell)
     case "${2:-}" in
       restore) cmd_shell_restore ;;
+      remove) cmd_shell_remove ;;
+      __root) shift 2; cmd_shell_root "$@" ;;
       styles|themes|preview) banner; cmd_shell_styles ;;
       ""|--*) shift; cmd_shell "$@" ;;
       *)
-        error "Usage: ./${APP_CMD} shell [styles|restore] [--style <s>] [--theme <t>] [--preset <p>] [--extras <list>]"
+        error "Usage: ./${APP_CMD} shell [styles|restore|remove] [--style <s>] [--theme <t>] [--preset <p>] [--extras <list>] [--also <list>] [--root|--no-root]"
         exit 1
         ;;
     esac

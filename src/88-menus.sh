@@ -199,6 +199,7 @@ main_menu_ui() {
     ui_item "Wallpaper + login background" wallpaper "Set an image (Sith-Darkside-Hacker ships with RedForge, or any of yours) as the desktop wallpaper and the login screen background. Restore puts the originals back." "" ""
     ui_item "Preview all styles and themes" styles "Every prompt style, every color theme and the Starship presets, each with a typed command in its colors. Changes nothing — then pick one with 'Shell'." "" ""
     ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
+    ui_item "Remove the shell setup" unshell "Takes RedForge's prompt, history settings and extras out of ~/.zshrc, and its part in Bash, tmux and PowerShell (backups first). Your own lines stay." "" ""
     ui_item "Doctor (environment check)" doctor "Distro, platform, containers, toolchains, Impacket and key dependencies." "" ""
     ui_item "Move my setup (export / import)" move "Save your custom tools, toolset, shell settings and installed-tools list in one file, or load that file here." "" ""
     ui_item "Update RedForge itself" selfup "Gets the current version from GitHub: shows what changed, asks, and keeps a backup." "v${VERSION}" "$DIM"
@@ -239,6 +240,7 @@ main_menu_ui() {
       terminal)  term_menu_ui ;;
       wallpaper) wallpaper_menu_ui ;;
       restore)   cmd_shell_restore; pauseenter ;;
+      unshell)   cmd_shell_remove; pauseenter ;;
       doctor)    cmd_doctor; pauseenter ;;
       help)      cmd_help; pauseenter ;;
       quit)      echo "Bye."; exit 0 ;;

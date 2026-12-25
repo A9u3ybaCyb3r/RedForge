@@ -65,6 +65,13 @@ class Session:
         txt = self.buf.decode("utf8", "replace")
         return ANSI.sub("", txt.split("\x1b[H")[-1])
 
+    def settle(self, quiet=0.2, limit=3):
+        """Read until nothing new arrives: on a busy machine a frame can come in pieces."""
+        end, seen = time.time() + limit, -1
+        while len(self.buf) != seen and self.alive and time.time() < end:
+            seen = len(self.buf)
+            self.pump(quiet)
+
     def raw(self):
         return self.buf.decode("utf8", "replace")
 
@@ -73,6 +80,7 @@ class Session:
         while time.time() < end:
             self.pump(0.2)
             if text in self.screen():
+                self.settle()
                 return True
             if not self.alive:
                 break
@@ -91,7 +99,11 @@ class Session:
 
     def send(self, *keys, settle=0.4):
         for k in keys:
+            seen, end = len(self.buf), time.time() + 3
             os.write(self.fd, KEYS.get(k, k).encode())
+            # on a busy machine the redraw can take longer than `settle`: wait for it to start
+            while len(self.buf) == seen and self.alive and time.time() < end:
+                self.pump(0.05)
             self.pump(settle)
 
     def cursor_line(self):
@@ -427,7 +439,7 @@ def t_shell_prompt_picker(s):
     s.wait_for("SETUP")
     check("shell: picker reachable with the arrows", goto(s, "Shell — prompt style"), s.cursor_line())
     s.send("enter")
-    ok = s.wait_for("1/3  Prompt style", 15)
+    ok = s.wait_for("1/4  Prompt style", 15)
     scr = s.screen()
     check("shell: style picker shows a live preview of the current prompt", ok and "live preview" in scr and "┌──(" in scr and "💀" in scr, scr)
     check("shell: busy preview shows the venv in the frame", "┌─.venv─(" in scr, scr)
@@ -438,23 +450,31 @@ def t_shell_prompt_picker(s):
     scr = s.screen()
     check("shell: Pentest HUD preview shows VPN IP, target and failed exit code", "vpn 10.10.14.7" in scr and "target 10.129.2.5" in scr and "✘ 1" in scr, scr)
     s.send("enter")
-    ok = s.wait_for("2/3  Color theme", 15)
+    ok = s.wait_for("2/4  Color theme", 15)
     check("shell: Enter goes to the color theme screen", ok, s.screen())
     mark = len(s.buf)
     s.send("down", settle=0.8)
     check("shell: ↓ to matrix repaints the preview green on black (256-color 46 / bg 22)",
           (s.cursor_line() or "").startswith("matrix") and b"38;5;46" in s.buf[mark:], s.cursor_line())
     s.send("esc")
-    check("shell: Esc on themes goes back to the style screen", s.wait_for("1/3  Prompt style", 10), s.screen())
+    check("shell: Esc on themes goes back to the style screen", s.wait_for("1/4  Prompt style", 10), s.screen())
     s.send("enter")
-    s.wait_for("2/3  Color theme", 10)
+    s.wait_for("2/4  Color theme", 10)
     s.send("down", "enter")
-    ok = s.wait_for("3/3  Extras", 15)
+    ok = s.wait_for("3/4  Extras", 15)
     scr = s.screen()
-    check("shell: extras checklist lists helpers, zoxide, eza, atuin", ok and all(x in scr for x in ("Pentest helpers", "zoxide", "eza", "atuin")), scr)
+    check("shell: extras checklist lists helpers, zoxide, eza, atuin, engagements, safe history", ok and all(x in scr for x in ("Pentest helpers", "zoxide", "eza", "atuin", "Engagements", "Safe history")), scr)
     s.send("down")
     check("shell: ↓ moves to zoxide in the extras checklist", "zoxide" in (s.cursor_line() or ""), s.cursor_line())
     s.send("space")
+    s.send("enter")
+    ok = s.wait_for("4/4  Same look in", 15)
+    scr = s.screen()
+    check("shell: last screen offers Bash, tmux and PowerShell; Bash is ticked", ok and all(x in scr for x in ("tmux", "PowerShell")) and any("Bash" in l and "✔" in l for l in scr.splitlines()), scr)
+    s.send("esc")
+    check("shell: Esc there goes back to the extras", s.wait_for("3/4  Extras", 10), s.screen())
+    s.send("enter")
+    s.wait_for("4/4  Same look in", 10)
     s.send("enter")
     ok = s.wait_for("Your shell", 15)
     scr = s.screen() if "Your shell" in s.screen() else ANSI.sub("", s.raw())
@@ -471,10 +491,10 @@ def t_shell_starship_screen(s):
     s.wait_for("SETUP")
     goto(s, "Shell — prompt style")
     s.send("enter")
-    s.wait_for("1/3  Prompt style", 15)
+    s.wait_for("1/4  Prompt style", 15)
     s.send("end", settle=1.0)   # Starship is the last style (goto can't be used: previews contain ❯)
     s.send("enter")
-    ok = s.wait_for("2/3  Starship look", 30)
+    ok = s.wait_for("2/4  Starship look", 30)
     scr = s.screen()
     check("shell: Starship screen lists RedForge themes and Starship presets",
           ok and "RedForge color themes" in scr and "Starship's own presets" in scr, scr)
@@ -532,11 +552,7 @@ def t_ctrl_c_restores_terminal(s):
 
 def t_system_menu(s):
     s.wait_for("SETUP")
-    s.send("end")
-    for _ in range(12):  # System & maintenance sits a few rows above Quit
-        if (s.cursor_line() or "").startswith("System & maintenance"):
-            break
-        s.send("up")
+    goto(s, "System & maintenance")
     check("system menu: reachable with the arrows", (s.cursor_line() or "").startswith("System & maintenance"), s.cursor_line())
     s.send("enter")
     ok = s.wait_for("FIXES", 10)

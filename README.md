@@ -480,6 +480,62 @@ else it asks which command or file the tool adds (`--check`).
   the same place**, or use `export` / `import`. You can edit it by
   hand; a broken entry is reported and skipped.
 
+## Working in the RedForge shell
+
+- **When did I run that?** The prompt line is stamped with the time you
+  pressed Enter (every style except Starship, whose clock is the time the
+  prompt appeared), so scrollback and `script` logs match the
+  client's logs. Commands of 2 seconds or more also show how long they took,
+  on the next prompt.
+- **One target everywhere.** `settarget 10.10.10.5` sets `$TARGET` in all your
+  open terminals, from their next command on. `settarget` alone shows it,
+  `settarget --here <ip>` changes one terminal only, `unsettarget` clears it.
+  It's forgotten when you log out or reboot, so an old target can't slip into
+  a new job.
+- **Root looks like root.** Say yes to the question after `shell` (or use
+  `--root`) and `sudo -s` gets your style with a red user and frame. It follows
+  later style changes; `--no-root` stops that.
+- **The same look elsewhere.** The last screen of `shell` (or
+  `--also bash,tmux,pwsh`) brings your style and theme to:
+  - **Bash:** same prompt, durations, helpers and target. The Enter time sits
+    at the right edge of the line. Grey suggestions and colored typing stay
+    zsh-only.
+  - **tmux:** a themed status bar with your VPN IP, target and clock. Your key
+    bindings aren't touched, and running sessions change right away.
+  - **PowerShell:** same prompt, Enter time, helpers and target, with your
+    theme's colors as you type. In commands use `$TARGET` or `$env:TARGET`.
+
+  They follow later style changes. `--also none` turns them off. eza works in
+  zsh and Bash; atuin in zsh only.
+- **One client at a time** (extra `engage`). `engage acme` creates
+  `~/engagements/acme`, goes there, and sets `$ENGAGEMENT`, `$ENGDIR`,
+  `$TARGET` and `$DOMAIN` in every open terminal, including PowerShell. The HUD
+  prompt and the tmux bar show the client.
+  - `engage acme --target 10.10.10.5 --domain corp.local` sets both at once.
+    `settarget` and `engage --domain <domain>` change them later, and they're
+    saved with the client.
+  - `engage beta` switches. The old client's target is cleared, never carried
+    over. `engage off` leaves. After a reboot nothing is active until you say so.
+  - `engage log on` records this client's terminals: every command and
+    everything shown on screen, in `logs/`. It's off until you turn it on, and
+    `engage log off` stops it. `engage transcript` turns the recordings into one
+    text file with time, folder, command, output and exit code.
+  - **Recordings contain the passwords and hashes your tools print.** Only you
+    can read the files, but they aren't encrypted. Check a transcript before you
+    share it.
+  - A recorded terminal runs a new shell inside the old one, so variables you
+    set there are gone after `engage log off`. PowerShell is recorded when you
+    open it from a recorded zsh or Bash.
+- **Passwords stay out of your history** (extra `safehist`). Commands with
+  something like `-p 'Winter2024!'`, `-H <hash>`, `user:pass@host` or `TOKEN=…`
+  aren't written to the history file. In zsh and PowerShell the Up key still
+  brings them back until you close the terminal; Bash drops them when the
+  command finishes. It works by pattern, so it can miss an unusual command, and
+  it doesn't clean what's already in your history or change what atuin stores.
+- **Taking it out.** `shell remove` deletes only RedForge's blocks, for root,
+  Bash, tmux and PowerShell too. `shell restore` brings back a whole older `~/.zshrc`. RedForge keeps
+  your original and the 5 newest backups.
+
 ## Finish, move and update
 
 **A download failed, or you pressed Ctrl-C halfway?** RedForge remembers what
@@ -557,12 +613,15 @@ failed, a VPN up and a target set:
    a typed command in these colors.
 3. **Extras** (checkboxes):
    - **helpers** (on by default) — `myip`, `tunip`, `settarget`/`unsettarget`
-     (`$TARGET`, shown by the HUD prompt), `serve [port]` (web server here),
+     (`$TARGET` in every open terminal, shown by the HUD prompt), `serve [port]` (web server here),
      `listen [port]` (rlwrap + nc listener)
    - **zoxide** — `z eng` jumps to folders you use often
    - **eza + bat** — `ls`/`ll`/`la`/`lt` with colors, git status and tree view; `bat` for reading files
    - **atuin** — Ctrl+R over a local SQLite history with time, folder and exit
      code of every command (sync stays off unless you register)
+   - **engage** — `engage acme` sets folder, target and domain for a client in
+     every terminal, and can record them
+   - **safehist** — commands with passwords, hashes or tokens aren't saved to history
 
    If your distro's repos don't have zoxide, eza or atuin (Kali has currently
    dropped atuin), RedForge says so and skips that extra.
@@ -575,8 +634,12 @@ screen goes back one step.
 ./redforge shell styles                # every style and theme, rendered, nothing changed
                                        # (menu: SYSTEM & MORE → Preview all styles and themes)
 ./redforge shell --style hud --theme tokyo-night --extras helpers,zoxide
+./redforge shell --extras helpers,engage,safehist     # add the engagement tools, keep your style
 ./redforge shell --style starship --theme matrix      # Starship in a RedForge theme
 ./redforge shell --style starship --preset gruvbox-rainbow
+./redforge shell --also bash,tmux,pwsh # the same look in Bash, tmux and PowerShell
+./redforge shell --root                # give root's shell (sudo -s) the same look, with a red user
+./redforge shell remove                # take out only what RedForge added
 ./redforge shell restore               # roll ~/.zshrc back
 ```
 

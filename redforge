@@ -458,7 +458,7 @@ check_tool() {
 # /usr/share, not a binary) — used by preflight_shell below.
 check_pkg() {
   local pkg="$1"
-  dpkg -s "$pkg" &>/dev/null && return 0
+  is_installed_apt "$pkg" && return 0
   warn "Package '${pkg}' not installed — installing"
   apt_install "$pkg"
 }
@@ -568,7 +568,8 @@ _sudo_cleanup() {
 #   is_installed_pipx <package>   pipx's package list
 #   is_installed_cmd <command>    anything already on $PATH
 #   is_installed_file <path>      a specific file/binary/directory exists
-is_installed_apt()  { dpkg -s "$1" &>/dev/null; }
+# "dpkg -s" also succeeds for a removed package whose config files are still there
+is_installed_apt()  { [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ]; }
 is_installed_pipx() {
   # pipx prints PEP 503-normalized package names (lowercase, with runs
   # of -, _ and . collapsed to a single -). Normalize the query the same
@@ -2655,7 +2656,7 @@ declare -A PROMPT_STYLE_LABEL=(
 )
 declare -A PROMPT_STYLE_DESC=(
   [classic]="What you have today: ┌──(user💀host)-[path] / └─\$ with the Python venv shown live in the frame. Plain zsh."
-  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command line in your scrollback and logs carries a timestamp — handy for matching actions to client logs in a report."
+  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command in your scrollback and logs carries the time you pressed Enter — handy for matching actions to client logs in a report."
   [hud]="Built for engagements: clock, your tun0 VPN IP (HTB/OSCP/client VPN), the current target (settarget 10.10.10.5), venv, and the last exit code when it failed."
   [minimal]="Short and quiet: path and ❯ on the left; failed exit code and clock on the right. Leaves the whole line for long commands."
   [powerline]="Solid colored segments with arrow separators: user💀host, path, venv, and a red ✘ segment when a command fails. The arrows need the Powerline glyphs — RedForge installs fonts-powerline for them."
@@ -2691,32 +2692,38 @@ declare -A PROMPT_THEME_DESC=(
 )
 # "redforge" = a Starship config generated from the RedForge theme you pick; the rest are Starship's own presets
 STARSHIP_PRESETS=(redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font)
-SHELL_EXTRAS=(helpers zoxide eza atuin)
+SHELL_EXTRAS=(helpers zoxide eza atuin engage safehist)
 declare -A SHELL_EXTRA_LABEL=(
   [helpers]="Pentest helpers — myip, tunip, settarget, serve, listen"
   [zoxide]="zoxide — 'z proj' jumps to folders you use often"
   [eza]="eza + bat — ls with colors/icons/git status, bat for syntax-highlighted files"
   [atuin]="atuin — searchable history with time, folder and exit code (local only)"
+  [engage]="Engagements — 'engage acme' sets folder, target and domain everywhere"
+  [safehist]="Safe history — commands with passwords or hashes aren't saved"
 )
 declare -A SHELL_EXTRA_DESC=(
-  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
+  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET in every open terminal (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
   [zoxide]="Learns the folders you cd into; 'z eng' jumps to ~/engagements/acme. Plain cd is untouched."
   [eza]="ls/ll/la/lt become eza (folders first, git status, tree view); bat (batcat on Debian) for reading files with highlighting. cat is not replaced."
   [atuin]="Replaces Ctrl+R with a full-screen search over a SQLite history that records when, where and with what exit code each command ran. Sync is off unless you register. Up-arrow keeps its normal behaviour."
+  [engage]="One command per client: goes to ~/engagements/acme and sets \$TARGET and \$DOMAIN in every open terminal. 'engage log on' also records terminals, so 'engage transcript' can give you every command and its output with times. Recording is off until you turn it on."
+  [safehist]="Things like -p 'Winter2024!', -H <hash>, user:pass@host or TOKEN=… stay out of the history file. In zsh the Up key still brings them back until you close the terminal. -p \"\$PASS\" and nmap -p 80 are saved as usual."
 )
-declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin")
-PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin" [engage]="python3" [safehist]="")
+PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"; SHELL_ROOT=""; SHELL_ALSO=""; SHELL_ALSO_SET=false
 
 shell_conf_load() {
-  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"; SHELL_ROOT=""; SHELL_ALSO=""; SHELL_ALSO_SET=false
   [ -r "$SHELL_CONF" ] || return 0
-  local k v
+  local k v e
   while IFS='=' read -r k v; do
     v="${v%\"}"; v="${v#\"}"
     case "$k" in
       STYLE)    [[ " ${PROMPT_STYLES[*]} " == *" $v "* ]] && PROMPT_STYLE="$v" ;;
       THEME)    [ -n "${PROMPT_THEME_COLORS[$v]:-}" ] && PROMPT_THEME="$v" ;;
       STARSHIP) [[ " ${STARSHIP_PRESETS[*]} " == *" $v "* ]] && STARSHIP_PRESET="$v" ;;
+      ALSO)     SHELL_ALSO_SET=true; SHELL_ALSO="$(for e in $v; do [ -n "${SHELL_ALSO_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_ALSO="${SHELL_ALSO% }" ;;
+      ROOT)     case "$v" in yes|no) SHELL_ROOT="$v" ;; esac ;;
       EXTRAS)   SHELL_EXTRAS_ON="$(for e in $v; do [ -n "${SHELL_EXTRA_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_EXTRAS_ON="${SHELL_EXTRAS_ON% }" ;;
     esac
   done < "$SHELL_CONF"
@@ -2724,7 +2731,8 @@ shell_conf_load() {
 shell_conf_save() {
   [ "$DRY_RUN" = true ] && return 0
   mkdir -p "${SHELL_CONF%/*}"
-  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" > "$SHELL_CONF"
+  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\nROOT="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" "$SHELL_ROOT" > "$SHELL_CONF"
+  [ "$SHELL_ALSO_SET" != true ] || printf 'ALSO="%s"\n' "$SHELL_ALSO" >> "$SHELL_CONF"
 }
 
 # Colors for what you TYPE (zsh-syntax-highlighting + the autosuggestion "shadow"), per theme.
@@ -2806,10 +2814,86 @@ prompt_hl_sample() {
   fi
 }
 
+# Clocks and durations. A prompt is drawn when the previous command ends, so its clock alone says
+# nothing about when you ran the next one: redraw it the moment Enter is pressed.
+shell_timing_code() { cat <<'EOF'
+# the time you pressed Enter (stamped on the prompt line), and how long commands of 2 s or more took
+zmodload zsh/zle zsh/datetime 2>/dev/null   # the hook below needs the line editor loaded
+autoload -Uz add-zsh-hook add-zle-hook-widget
+typeset -g RF_STAMP='' RF_DUR='' RF_T0=''
+rf_timer_start() { RF_T0=$EPOCHREALTIME; }
+rf_timer_stop() {
+  local -i s=0
+  [[ -n $RF_T0 ]] && s=$(( EPOCHREALTIME - RF_T0 ))
+  RF_T0='' RF_STAMP='' RF_DUR=''
+  if   (( s >= 3600 )); then RF_DUR="$(( s / 3600 ))h$(( s % 3600 / 60 ))m"
+  elif (( s >= 60 ));   then RF_DUR="$(( s / 60 ))m$(( s % 60 ))s"
+  elif (( s >= 2 ));    then RF_DUR="${s}s"; fi
+  return 0
+}
+rf_line_finish() {
+  [[ $CONTEXT == start && -n $BUFFER ]] || return 0
+  (( $+functions[rf_target_sync] )) && rf_target_sync
+  RF_STAMP=1; zle reset-prompt
+  return 0
+}
+add-zsh-hook preexec rf_timer_start
+add-zsh-hook precmd rf_timer_stop
+[[ -o interactive ]] && add-zle-hook-widget line-finish rf_line_finish
+EOF
+}
+
+# settarget/unsettarget, shared by every open terminal
+shell_target_code() { cat <<'EOF'
+# $TARGET is the same in every terminal: settarget writes it to a small file and each shell reads it
+# before running a command. It lives in /run, so it's gone after a reboot or logout — yesterday's
+# target never sneaks into today's command. 'settarget --here' keeps it to one terminal.
+RF_TFILE="/run/user/${SUDO_UID:-$UID}"
+if [[ -d $RF_TFILE ]]; then RF_TFILE+=/redforge-target; else RF_TFILE="$HOME/.cache/redforge-target"; fi
+rf_target_ok() { [[ $1 =~ '^[][A-Za-z0-9_.:/][][A-Za-z0-9_.:/%,-]*$' ]]; }
+rf_target_sync() {   # RF_TARGET_SHARED = the shared value this shell saw last
+  typeset -f rf_engage_sync >/dev/null && rf_engage_sync
+  [[ -n ${RF_TARGET_HERE:-} ]] && return 0
+  local t=''
+  [[ -f $RF_TFILE && -r $RF_TFILE ]] && t="$(<$RF_TFILE)"
+  [[ $t == "${RF_TARGET_SHARED:-}" ]] && return 0
+  if [[ -z $t ]]; then
+    [[ ${TARGET:-} == "$RF_TARGET_SHARED" ]] && unset TARGET
+    unset RF_TARGET_SHARED
+  elif rf_target_ok "$t"; then export TARGET="$t" RF_TARGET_SHARED="$t"; fi
+  return 0
+}
+settarget() {
+  local here=''
+  [[ ${1:-} == --here ]] && { here=1; shift; }
+  if [[ -z ${1:-} ]]; then rf_target_sync; print -r -- "TARGET=${TARGET:-(not set)}   usage: settarget [--here] <ip|host|range|url>"; return 0; fi
+  rf_target_ok "$1" || { print -ru2 -- "settarget: '$1' doesn't look like an IP, host name, range or URL"; return 1; }
+  if [[ -z $here && $UID -eq 0 && -n ${SUDO_UID:-} ]]; then here=1; print -r -- "(root shell: set here only — run settarget as your user to set it everywhere)"; fi
+  if [[ -n $here ]]; then typeset -g RF_TARGET_HERE=1; export TARGET="$1"; print -r -- "TARGET=$TARGET  (this terminal only)"; return 0; fi
+  mkdir -p "${RF_TFILE:h}" && ( umask 077; print -r -- "$1" > "$RF_TFILE.$$" ) && mv -f "$RF_TFILE.$$" "$RF_TFILE" || return 1
+  unset RF_TARGET_HERE; export TARGET="$1" RF_TARGET_SHARED="$1"
+  typeset -f rf_engage_target >/dev/null && rf_engage_target "$1"
+  print -r -- "TARGET=$TARGET  (all terminals, until you log out)"
+}
+unsettarget() {
+  if [[ -n ${RF_TARGET_HERE:-} ]]; then unset RF_TARGET_HERE TARGET RF_TARGET_SHARED; rf_target_sync
+  elif [[ $UID -eq 0 && -n ${SUDO_UID:-} ]]; then unset TARGET
+  else rm -f "$RF_TFILE"; unset TARGET RF_TARGET_SHARED; typeset -f rf_engage_target >/dev/null && rf_engage_target ""; fi
+  return 0
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd rf_target_sync
+add-zsh-hook preexec rf_target_sync
+rf_target_sync
+EOF
+}
+
 # prompt_code <style> <theme>  — the zsh code for one style in one theme
 prompt_code() {
   local style="$1" theme="$2" c
   read -r -a c <<<"${PROMPT_THEME_COLORS[$theme]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  # root's own shell: same style, but frame and user in red, so you can't miss who you are
+  [ "${RF_ROOT_VARIANT:-false}" = true ] && { c[0]=196; c[1]=196; c[7]=196; c[8]=231; }
   cat <<EOF
 # style: $style · theme: $theme   (change with: ./$APP_CMD shell)
 # Debian/Parrot's default ~/.zshrc runs 'promptinit; prompt adam1', whose precmd hook would
@@ -2829,27 +2913,36 @@ rf_tunip() {
   print -rn -- "\$a"
 }
 EOF
+  shell_timing_code
   prompt_hl_code "$theme"
   case "$style" in
     classic) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "─%F{$RF_AC}%B$v%b%F{$RF_FR}─" || print -rn -- "──"; }
-PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]
+rf_seg_end() {
+  local s=""
+  [[ -n $RF_DUR ]]   && s+="-[%F{$RF_AC}took $RF_DUR%F{$RF_FR}]"
+  [[ -n $RF_STAMP ]] && s+="-[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]"
+  print -rn -- "$s"
+}
+PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]$(rf_seg_end)
 %F{$RF_FR}└─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
 EOF
     ;;
     exegol) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}($v)%f "; }
-PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %F{$RF_HO}%B%m%b%f $(rf_seg_venv)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+rf_seg_dur() { [[ -n $RF_DUR ]] && print -rn -- "%F{$RF_AC}took $RF_DUR%f "; }
+PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %(!.%F{$RF_ER}%Broot%b%f .)%F{$RF_HO}%B%m%b%f $(rf_seg_venv)$(rf_seg_dur)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
 EOF
     ;;
-    hud) cat <<'EOF'
-settarget()   { export TARGET="$1"; }
-unsettarget() { unset TARGET; }
+    hud) [[ " $SHELL_EXTRAS_ON " == *" helpers "* ]] || shell_target_code   # else it's in the extras block
+      cat <<'EOF'
 rf_seg_hud() {
   local s="" t v; t=$(rf_tunip); v=$(rf_venv)
   [[ -n $t ]] && s+="─[%F{$RF_US}vpn $t%F{$RF_FR}]"
-  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget $TARGET%b%F{$RF_FR}]"
+  [[ -n ${ENGAGEMENT:-} ]] && s+="─[%F{$RF_AC}%B${ENGAGEMENT//\%/%%}%b${RF_REC_ON:+ %F{$RF_ER\}●}%F{$RF_FR}]"
+  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget ${TARGET//\%/%%}%b%F{$RF_FR}]"
   [[ -n $v ]] && s+="─[%F{$RF_AC}$v%F{$RF_FR}]"
+  [[ -n $RF_DUR ]] && s+="─[%F{$RF_AC}took $RF_DUR%F{$RF_FR}]"
   print -rn -- "$s"
 }
 PROMPT='%F{$RF_FR}┌─[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]$(rf_seg_hud)
@@ -2858,8 +2951,10 @@ EOF
     ;;
     minimal) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}$v%f "; }
-PROMPT='$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
-RPROMPT='%(?..%F{$RF_ER}✘ %? %f)%F{$RF_FR}%m %F{$RF_AC}%D{%H:%M}%f'
+rf_seg_dur()   { [[ -n $RF_DUR ]] && print -rn -- "%F{$RF_AC}took $RF_DUR%f "; }
+rf_seg_clock() { [[ -n $RF_STAMP ]] && print -rn -- '%D{%H:%M:%S}' || print -rn -- '%D{%H:%M}'; }
+PROMPT='%(!.%F{$RF_ER}%Broot%b%f .)$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
+RPROMPT='%(?..%F{$RF_ER}✘ %? %f)$(rf_seg_dur)%F{$RF_FR}%m %F{$RF_AC}$(rf_seg_clock)%f'
 EOF
     ;;
     powerline) cat <<'EOF'
@@ -2874,6 +2969,8 @@ rf_powerline() {
   rf_pl "$RF_BBG" "$RF_PA" "%B%~%b"
   [[ -n $v ]] && rf_pl "$RF_AC" 16 "%B$v%b"
   (( rc )) && rf_pl "$RF_ER" 231 "%B✘ $rc%b"
+  [[ -n $RF_DUR ]]   && rf_pl "$RF_BBG" "$RF_AC" "took $RF_DUR"
+  [[ -n $RF_STAMP ]] && rf_pl "$RF_BBG" "$RF_PA" '%D{%H:%M:%S}'
   print -rn -- "$out%k%F{$prev}%f"
 }
 PROMPT='$(rf_powerline)
@@ -2902,8 +2999,8 @@ prompt_render() {
     code="$(prompt_code "$style" "$theme")"
     out="$(cd "$HOME" 2>/dev/null && TERM=xterm-256color RF_CODE="$code" RF_SCEN="$scen" RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c '
       emulate -L zsh; eval "$RF_CODE"
-      local rc=0 l r
-      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
+      local rc=0 l r; unset ENGAGEMENT RF_REC_ON
+      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5 RF_DUR=42s ENGAGEMENT=acme; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
       l=$( (exit $rc); print -P -- "$PROMPT"); r=$( (exit $rc); print -P -- "$RPROMPT")
       l+=$(print -nP -- "$RF_SAMPLE")
       [[ -n $RPROMPT ]] && l+="   ${r}"
@@ -3056,45 +3153,66 @@ ui_header_prompt_preview() {
   echo -e "  ${DIM}└─────────────────────────────────────────────────────────────────────${NC}"
 }
 
-shell_extras_code() {
-  local e
-  for e in $SHELL_EXTRAS_ON; do
-    case "$e" in
-      helpers) cat <<'EOF'
+# plain enough for both zsh and bash
+shell_helpers_code() { cat <<'EOF'
 # pentest helpers
 myip()  { ip -4 -o addr show | awk '$2 != "lo" {split($4, s, "/"); printf "%-10s %s\n", $2, s[1]}'; }
 tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
-settarget()   { export TARGET="$1"; echo "TARGET=$TARGET"; }
-unsettarget() { unset TARGET; }
 serve()  { local p="${1:-8000}"; echo "serving $PWD on http://$(tunip || hostname -I | awk '{print $1}'):$p/"; python3 -m http.server "$p"; }
 listen() { local p="${1:-4444}"; if command -v rlwrap >/dev/null; then rlwrap -cAr nc -lvnp "$p"; else nc -lvnp "$p"; fi; }
 EOF
-      ;;
-      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
-      eza) cat <<'EOF'
+}
+shell_eza_code() { cat <<'EOF'
 if command -v eza >/dev/null; then
   alias ls='eza --group-directories-first'
   alias ll='eza -l --group-directories-first --git --time-style=long-iso'
   alias la='eza -la --group-directories-first --git --time-style=long-iso'
   alias lt='eza --tree --level=2'
 fi
-(( $+commands[batcat] && ! $+commands[bat] )) && alias bat='batcat'   # Debian names it batcat
+command -v batcat >/dev/null && { command -v bat >/dev/null || alias bat='batcat'; }   # Debian names it batcat
 EOF
+}
+shell_extras_code() {
+  local e
+  if shell_engage_on && [[ " $SHELL_EXTRAS_ON " != *" helpers "* ]] && [ "$PROMPT_STYLE" != hud ]; then shell_target_code; fi
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      helpers) shell_helpers_code
+        shell_target_code
       ;;
+      safehist) shell_safehist_code zsh ;;
+      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
+      eza) shell_eza_code ;;
       atuin) echo 'command -v atuin >/dev/null && eval "$(atuin init zsh --disable-up-arrow)"' ;;
     esac
   done
+  # last: a recorded terminal starts at the end of it
+  if shell_engage_on; then shell_engage_code zsh; shell_engage_tail zsh; fi
 }
 
 # Remove any managed prompt/history block, current or legacy (older script names wrote
 # pimpmypentest-* / pentestkit-* markers), so a new choice never stacks on an old one.
-shell_strip_legacy() {
-  local f="$1" p n
-  for p in pimpmypentest pentestkit redforge; do
-    for n in exegol-prompt prompt history-tuning extras; do
-      grep -qF "# ${p}-${n}-start" "$f" && sed -i "\|# ${p}-${n}-start|,\|# ${p}-${n}-end|d" "$f"
-    done
-  done
+shell_strip_legacy() {  # file — written through, so a symlinked ~/.zshrc (dotfiles repo) stays a symlink
+  local f="$1" tmp rc
+  tmp="$(mktemp)" || return 1
+  awk '
+    { l[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (l[i] ~ /^# (pimpmypentest|pentestkit|redforge)-(exegol-prompt|prompt|history-tuning|extras|bash|tmux|pwsh)-start[ \t]*$/) {
+          s = l[i]; sub(/[ \t]+$/, "", s); e = s; sub(/-start$/, "-end", e)
+          for (j = i + 1; j <= NR && index(l[j], s) != 1 && index(l[j], e) != 1; j++);
+          if (j <= NR && index(l[j], e) == 1) { if (n && out[n] == "") n--; i = j; continue }
+          bad = 1   # no end marker: never guess how much of the file is ours
+        }
+        out[++n] = l[i]
+      }
+      for (i = 1; i <= n; i++) print out[i]
+      exit bad ? 3 : 0
+    }' "$f" > "$tmp"; rc=$?
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then cmp -s "$tmp" "$f" || cat "$tmp" > "$f"; fi
+  rm -f "$tmp"
+  [ "$rc" -eq 3 ] && warn "$f has a RedForge '-start' line without its '-end' line. That part was left alone — remove it by hand."
   return 0
 }
 shell_has_legacy() { grep -qE '^# (pimpmypentest|pentestkit)-[a-z-]+-start' "$1" 2>/dev/null; }
@@ -3106,6 +3224,7 @@ shell_drop_missing_extras() {
   local e keep=""
   for e in $SHELL_EXTRAS_ON; do
     case "$e" in
+      engage) command -v python3 >/dev/null 2>&1 || { warn "The engagement tools need python3 — skipping that extra."; continue; } ;;
       zoxide|eza|atuin)
         if ! command -v "$e" >/dev/null 2>&1; then
           if apt_available "$e"; then warn "$e didn't install — skipping that extra. Try again with: ./${APP_CMD} shell"
@@ -3122,6 +3241,7 @@ shell_drop_missing_extras() {
 shell_need_packages() {
   local e pk=()
   for e in $SHELL_EXTRAS_ON; do read -ra _x <<<"${SHELL_EXTRA_PKGS[$e]:-}"; pk+=("${_x[@]}"); done
+  for e in $SHELL_ALSO; do command -v "${SHELL_ALSO_CMD[$e]}" >/dev/null 2>&1 || pk+=("${SHELL_ALSO_PKG[$e]}"); done
   [ "$PROMPT_STYLE" = starship ] && pk+=(starship)
   case "$PROMPT_STYLE" in starship|powerline) rf_has_glyph_font || pk+=(fonts-powerline) ;; esac
   [ "$PROMPT_STYLE" = starship ] && [ "$STARSHIP_PRESET" != redforge ] && ! rf_has_nerd_font && pk+=(fonts-nerd-symbols)
@@ -3144,10 +3264,11 @@ shell_apply_prompt() {
     return 0
   fi
   [ -f "$zshrc" ] || touch "$zshrc"
-  # zsh -n wrongly rejects some valid lines (e.g. one starting with "! cmd"), so only treat a
-  # parse failure as ours if the file parsed before this change.
+  # zsh -n exits 1 without a message for some valid files (e.g. ending in "! cmd"): only a real
+  # error message counts, and it's only ours if the file parsed before this change.
   local parsed_before=false
-  zsh -n "$zshrc" >/dev/null 2>&1 && parsed_before=true
+  [ -z "$(zsh -n "$zshrc" 2>&1)" ] && parsed_before=true
+  shell_engage_install || { error "Couldn't write $(shell_engage_file)."; return 1; }
   shell_has_legacy "$zshrc" && info "Replacing prompt/history blocks written by an older version of this script"
   shell_strip_legacy "$zshrc"
   if [ "$PROMPT_STYLE" = starship ] && command -v starship >/dev/null 2>&1; then
@@ -3169,7 +3290,8 @@ shell_apply_prompt() {
   info "Prompt: ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")$([ -n "$SHELL_EXTRAS_ON" ] && echo " · extras: ${SHELL_EXTRAS_ON}")"
   # a syntax error here would break every new terminal — check before leaving
   local perr
-  if ! perr="$(zsh -n "$zshrc" 2>&1)"; then
+  perr="$(zsh -n "$zshrc" 2>&1)"
+  if [ -n "$perr" ]; then
     if [ "$parsed_before" != true ]; then
       warn "zsh -n already reported a problem in ~/.zshrc before this change (not from RedForge) — left as is:"
       printf '%s\n' "$perr" | head -3 | sed 's/^/      /'
@@ -3376,7 +3498,7 @@ UI_PICKER=""
 shell_pick_style() {
   local s i=0 start=0
   prompt_warm style "${PROMPT_STYLES[@]}"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/3  Prompt style"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/4  Prompt style"
   _RF_PV_THEME="$PROMPT_THEME"
   for s in "${PROMPT_STYLES[@]}"; do
     [ "$s" = "$PROMPT_STYLE" ] && start=$i
@@ -3391,7 +3513,7 @@ shell_pick_style() {
 shell_pick_theme() {
   local t i=0 start=0
   prompt_warm theme "${PROMPT_THEMES[@]}"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/3  Color theme for '${PROMPT_STYLE}'"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/4  Color theme for '${PROMPT_STYLE}'"
   _RF_PV_STYLE="$PROMPT_STYLE"
   for t in "${PROMPT_THEMES[@]}"; do
     [ "$t" = "$PROMPT_THEME" ] && start=$i
@@ -3408,7 +3530,7 @@ shell_pick_starship() {
   for t in "${PROMPT_THEMES[@]}"; do vals+=("redforge:$t"); done
   for p in "${STARSHIP_PRESETS[@]}"; do [ "$p" = redforge ] || vals+=("$p:$PROMPT_THEME"); done
   prompt_warm starship "${vals[@]}"; STARSHIP_PRESET="$keep"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/3  Starship look"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/4  Starship look"
   _RF_PV_STYLE=starship
   ui_head "RedForge color themes"
   for t in "${PROMPT_THEMES[@]}"; do
@@ -3433,12 +3555,12 @@ shell_pick_starship() {
 }
 shell_pick_extras() {
   local e
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/3  Extras"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/4  Extras"
   _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
   for e in "${SHELL_EXTRAS[@]}"; do
     ui_item "${SHELL_EXTRA_LABEL[$e]}" "$e" "${SHELL_EXTRA_DESC[$e]}" "" "" "$([[ " $SHELL_EXTRAS_ON " == *" $e "* ]] && echo 1 || echo 0)"
   done
-  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter apply · esc back"
+  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter next · esc back"
   ui_run
   [ "$UI_RET" = enter ] || return 1
   local on="" i
@@ -3468,7 +3590,8 @@ shell_picker() {
          else
            shell_pick_theme && stage=3 || stage=1
          fi ;;
-      3) shell_pick_extras && return 0 || stage=2 ;;
+      3) shell_pick_extras && stage=4 || stage=2 ;;
+      4) shell_pick_also && return 0 || stage=3 ;;
     esac
   done
 }
@@ -3518,66 +3641,23 @@ cmd_shell_styles() {
   info "Nothing was changed. Apply one with ./${APP_CMD} shell (or --dry-run shell to click through the picker)."
 }
 
-cmd_shell() {
-  banner
-  shell_conf_load
-  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
-  local flags=false a got_theme=false got_preset=false
-  while [ $# -gt 0 ]; do
-    a="$1"; shift
-    case "$a" in
-      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
-      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
-      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
-      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
-                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
-      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin|none]"; return 1 ;;
-    esac
-  done
+# Copy ~/.zshrc to ~/.zshrc.bak.<time>. Keeps the 5 newest plus the very first one (your original).
+shell_backup_zshrc() {
+  local f="$1" b all=() old i
+  b="$f.bak.$(date +%s%N)"
+  cp "$f" "$b" || { error "Couldn't back up $f — nothing changed."; return 1; }
+  info "Backup: ${b/#$HOME/\~}"
+  mapfile -t all < <(find "$(dirname "$f")" -maxdepth 1 -type f -name "$(basename "$f").bak.*" -printf '%f\n' 2>/dev/null \
+    | grep -E '\.bak\.[0-9]{10,19}$' | awk -F. '{ print substr($NF, 1, 10), $0 }' | sort | cut -d' ' -f2-)
+  old=$(( ${#all[@]} - 6 ))
+  [ "$old" -gt 0 ] || return 0
+  for ((i = 1; i <= old; i++)); do rm -f -- "$(dirname "$f")/${all[$i]}"; done
+  note "Removed $old old backup(s): the 5 newest and your original are kept."
+}
 
-  # --theme alone with Starship means "Starship in this RedForge theme"
-  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
-  local zshrc="$HOME/.zshrc"
-  if [ "$flags" = false ] && ui_interactive; then
-    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
-    clear 2>/dev/null || true
-    banner
-  fi
-
-  section "Your shell"
-  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
-  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
-  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
-  echo ""
-  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
-  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
-  echo ""
-  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
-
-  if [ "$DRY_RUN" = true ]; then
-    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
-    shell_apply_prompt
-    shell_terminal_scheme
-    return 0
-  fi
-  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
-    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
-    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
-  fi
-
-  preflight_shell
-  shell_need_packages
-
-  local current_shell
-  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
-
-  if [ ! -f "$zshrc" ]; then
-    warn "No ~/.zshrc found yet — creating one."
-    touch "$zshrc"
-  fi
-
-  run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
-
+RF_FZF_LINE='[ -n "$(command -v fzf)" ] && eval "$(fzf --zsh)"'
+shell_wire_plugins() {
+  local zshrc="$1"
   # Plugin sourcing — apt packages install to /usr/share
   local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
   local highlight_path="/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
@@ -3611,9 +3691,162 @@ cmd_shell() {
       info "Wired in fzf (older package layout, using shipped example scripts)"
     fi
   fi
+}
+
+# ── root's own zsh ──
+# sudo -s / sudo -i read /root/.zshrc, so the look is written there too: same style and extras, red
+# user and frame. RedForge runs itself as root for this, with the choices as arguments.
+_root_home() { getent passwd root | cut -d: -f6; }
+_shell_as_root() {  # style|remove …
+  # REDFORGE_REEXEC: without it 99-main.sh sees sudo and re-launches as the user again
+  sudo env -u XDG_CONFIG_HOME -u ZDOTDIR REDFORGE_REEXEC=1 HOME="$(_root_home)" bash "$RF_SELF" shell __root "$@"
+}
+shell_style_root() {
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would style root's zsh too ($(_root_home)/.zshrc, backup first): same style, red user"; return 0; fi
+  ensure_sudo
+  # atuin keeps a database per user; root gets the rest
+  local ex; ex="$(sed -E 's/\batuin\b//; s/ +/ /g; s/^ | $//g' <<<"$SHELL_EXTRAS_ON")"
+  run_step "Styling root's shell (red user, so you can tell)" _shell_as_root style "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$ex" "$(shell_also_on bash && echo bash)" || return 1
+  case "$(getent passwd root | cut -d: -f7)" in */zsh) ;; *) note "Root's login shell isn't zsh: 'sudo -s' shows the new look, 'sudo -i' doesn't." ;; esac
+}
+cmd_shell_root() {  # runs as root: style <style> <theme> <preset> <extras> | remove
+  [ "$(id -u)" -eq 0 ] || { error "Internal command — use: ./${APP_CMD} shell --root"; return 1; }
+  local f="$HOME/.zshrc" x
+  if [ "${1:-}" = remove ]; then shell_also_remove bash; shell_remove_from "$f"; return; fi
+  [ "${1:-}" = style ] && [ $# -eq 6 ] && [[ " ${PROMPT_STYLES[*]} " == *" $2 "* ]] && [ -n "${PROMPT_THEME_COLORS[$3]:-}" ] \
+    && [[ " ${STARSHIP_PRESETS[*]} " == *" $4 "* ]] || { error "Bad arguments."; return 1; }
+  PROMPT_STYLE="$2"; PROMPT_THEME="$3"; STARSHIP_PRESET="$4"; SHELL_EXTRAS_ON=""; SHELL_ROOT=no; RF_ROOT_VARIANT=true
+  SHELL_ALSO=""; [ "$6" = bash ] && SHELL_ALSO=bash
+  SHELL_ALSO_SET=true
+  for x in $5; do [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] && SHELL_EXTRAS_ON+="${SHELL_EXTRAS_ON:+ }$x"; done
+  [ -f "$f" ] || { [ -f /etc/skel/.zshrc ] && cp /etc/skel/.zshrc "$f" || touch "$f"; }
+  shell_backup_zshrc "$f" && shell_wire_plugins "$f" && shell_apply_prompt && shell_also_apply
+}
+
+# ── remove ──
+shell_remove_from() {  # zshrc — take out RedForge's blocks and the plugin lines it added, nothing else
+  local f="$1" tmp st="$HOME/.config/starship.toml"
+  if [ -f "$f" ]; then
+    shell_backup_zshrc "$f" || return 1
+    shell_strip_legacy "$f"
+    tmp="$(mktemp)" || return 1
+    # only lines exactly as shell_wire_plugins writes them; Kali's own versions look different
+    grep -vxF -e 'source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh' \
+      -e 'source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh' -e "$RF_FZF_LINE" \
+      -e 'source /usr/share/doc/fzf/examples/key-bindings.zsh' -e 'source /usr/share/doc/fzf/examples/completion.zsh' "$f" > "$tmp"
+    [ $? -le 1 ] && { cmp -s "$tmp" "$f" || cat "$tmp" > "$f"; }
+    rm -f "$tmp"
+    info "RedForge's prompt, history settings and extras are out of ${f/#$HOME/\~}. Your own lines are untouched."
+  fi
+  if [ -f "$st" ] && head -1 "$st" | grep -q "^# RedForge theme"; then rm -f "$st"; info "Removed the Starship config RedForge generated."
+  elif [ "$PROMPT_STYLE" = starship ] && [ -f "$st" ]; then note "Left ~/.config/starship.toml in place (a Starship preset, maybe edited by you)."; fi
+  rm -f "$SHELL_CONF" "$(shell_engage_file)"
+}
+cmd_shell_remove() {
+  local a
+  banner; shell_conf_load
+  section "Remove the RedForge shell setup"
+  local t also="" mine=false
+  grep -qE '^# (pimpmypentest|pentestkit|redforge)-(exegol-prompt|prompt|history-tuning|extras)-start' "$HOME/.zshrc" 2>/dev/null && mine=true
+  for t in "${SHELL_ALSO_ALL[@]}"; do shell_also_has "$t" && also+="${also:+, }${SHELL_ALSO_LABEL[$t]%% —*}"; done
+  if [ "$mine" = false ] && [ -z "$also" ]; then info "There's no RedForge shell setup in ~/.zshrc."; return 0; fi
+  echo -e "  Takes out the prompt, history settings, extras$([ "$SHELL_ROOT" = yes ] && echo ", and the same in root's shell")$([ -n "$also" ] && echo ", and the look in: $also"). Everything else in those files stays."
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would back up ~/.zshrc and remove RedForge's blocks from it"; return 0; fi
+  if [ "$ASSUME_YES" != true ]; then
+    [ -t 0 ] || { warn "Not a terminal — re-run with --yes."; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} Remove it? (a backup is taken first) [y/N]: ")" a
+    [[ "$a" =~ ^[Yy]$ ]] || { note "Nothing changed."; return 0; }
+  fi
+  if [ "$SHELL_ROOT" = yes ]; then ensure_sudo; run_step "Removing it from root's shell" _shell_as_root remove || warn "Root's shell wasn't changed."; fi
+  for t in "${SHELL_ALSO_ALL[@]}"; do shell_also_remove "$t"; done
+  shell_remove_from "$HOME/.zshrc" || return 1
+  grep -qxF "$RF_BLOCK_BEGIN" "$HOME/.zshrc" 2>/dev/null && note "Kept: the PATH block your pipx, Go, Rust and Nim tools need."
+  note "Terminal background: ./${APP_CMD} terminal kali puts Kali's back. Zsh stays your shell."
+  note "Open a new terminal to see it."
+}
+
+cmd_shell() {
+  banner
+  shell_conf_load
+  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
+  local flags=false a ans="" got_theme=false got_preset=false
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
+      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
+      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
+      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
+                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
+      --also)    local y got=""; for y in ${1//,/ }; do [ "$y" = none ] && continue; [ "$y" = powershell ] && y=pwsh; [ -n "${SHELL_ALSO_LABEL[$y]:-}" ] || { error "Unknown name '$y' for --also. Use: ${SHELL_ALSO_ALL[*]} (or none)"; return 1; }; got+="$y "; done
+                 [ -n "${1:-}" ] || { error "--also needs a list: bash,tmux,pwsh or none"; return 1; }
+                 SHELL_ALSO="${got% }"; SHELL_ALSO_SET=true; shift; flags=true ;;
+      --root)    SHELL_ROOT=yes; flags=true ;;
+      --no-root) SHELL_ROOT=no; flags=true ;;
+      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin,engage,safehist|none] [--also bash,tmux,pwsh|none] [--root|--no-root]"; return 1 ;;
+    esac
+  done
+
+  # --theme alone with Starship means "Starship in this RedForge theme"
+  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
+  local zshrc="$HOME/.zshrc"
+  if [ "$flags" = false ] && ui_interactive; then
+    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
+    clear 2>/dev/null || true
+    banner
+  fi
+
+  section "Your shell"
+  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
+  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
+  [ -z "$SHELL_ALSO" ] || echo -e "  ${BOLD}Also${NC}    ${SHELL_ALSO// /, }"
+  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
+  echo ""
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  echo ""
+  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
+
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
+    shell_apply_prompt
+    shell_also_apply
+    shell_terminal_scheme
+    [ "$SHELL_ROOT" = yes ] && [ "$(id -u)" -ne 0 ] && shell_style_root
+    return 0
+  fi
+  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
+  fi
+
+  preflight_shell
+  shell_need_packages
+
+  local current_shell
+  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
+
+  if [ ! -f "$zshrc" ]; then
+    warn "No ~/.zshrc found yet — creating one."
+    touch "$zshrc"
+  fi
+
+  shell_backup_zshrc "$zshrc" || return 1
+  shell_wire_plugins "$zshrc"
 
   shell_apply_prompt || return 1
+  shell_also_apply
   shell_terminal_scheme
+
+  if [ "$(id -u)" -ne 0 ]; then
+    if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+      a=y; [ "$SHELL_ROOT" = no ] && a=n
+      read -rp "$(echo -e "${CYAN}?${NC} Give root's shell (sudo -s) the same look, with a red user so you can tell? [$([ "$a" = y ] && echo Y/n || echo y/N)]: ")" ans
+      case "${ans:-$a}" in [Yy]*) SHELL_ROOT=yes ;; *) SHELL_ROOT=no ;; esac
+      shell_conf_save
+    fi
+    if [ "$SHELL_ROOT" = yes ]; then shell_style_root || warn "Root's shell wasn't changed; yours is done."; fi
+  fi
 
   echo ""
   if [ "$current_shell" != "$(command -v zsh)" ]; then
@@ -3641,7 +3874,7 @@ cmd_shell() {
   info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
   info "Re-run './${APP_CMD} shell' any time to switch style/theme — managed blocks always refresh cleanly."
   info "See every style and theme side by side: './${APP_CMD} shell styles'"
-  info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup."
+  info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup, and 'shell remove' takes out only RedForge's part."
 }
 
 # ── Restore ──────────────────────────────────────────────────────
@@ -3699,13 +3932,1187 @@ cmd_shell_restore() {
   fi
 
   if [ -f "$zshrc" ]; then
-    run_step "Snapshotting current ~/.zshrc before restore" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
+    # copied first: pruning old backups must never remove the one being restored
+    cp "$chosen" "$zshrc.restore" && shell_backup_zshrc "$zshrc" || { rm -f "$zshrc.restore"; return 1; }
   fi
 
-  run_step "Restoring $(basename "$chosen")" cp "$chosen" "$zshrc"
+  if [ -f "$zshrc.restore" ]; then cat "$zshrc.restore" > "$zshrc"; rm -f "$zshrc.restore"; else cp "$chosen" "$zshrc"; fi || { error "Couldn't write ~/.zshrc"; return 1; }
   info "Restored. Run 'zsh' now (or 'source ~/.zshrc' in an existing zsh session) to pick it up."
 }
 
+# ═════════════════════════════════════════════════════════════════
+# THE SAME LOOK IN BASH, TMUX AND POWERSHELL
+#
+# Optional companions of the zsh setup: same style, theme and $TARGET.
+# One managed block per file ("# redforge-bash-start … end", tmux, pwsh)
+# at the end of ~/.bashrc, ~/.tmux.conf and the PowerShell profile.
+# ═════════════════════════════════════════════════════════════════
+SHELL_ALSO_ALL=(bash tmux pwsh)
+declare -A SHELL_ALSO_LABEL=(
+  [bash]="Bash — same prompt, times, \$TARGET and helpers"
+  [tmux]="tmux — status bar with your VPN IP, target and clock"
+  [pwsh]="PowerShell — same prompt, typing colors, \$TARGET and helpers"
+)
+declare -A SHELL_ALSO_DESC=(
+  [bash]="For the times you land in bash: scripts, 'bash' inside another shell, root. Adds fzf's Ctrl+R and a 50k history. Grey suggestions and colored typing stay zsh-only: bash can't do them without a big add-on."
+  [tmux]="Themed status bar, windows and pane borders. The VPN IP and settarget's target are always in view, refreshed every 5 seconds. Your key bindings and other tmux settings aren't touched."
+  [pwsh]="PowerShell on Linux, handy for AD work. Your theme colors commands, parameters and strings as you type. Kali's own prompt stays in the profile and comes back if you turn this off."
+)
+declare -A SHELL_ALSO_CMD=([bash]=bash [tmux]=tmux [pwsh]=pwsh)
+declare -A SHELL_ALSO_PKG=([bash]=bash [tmux]=tmux [pwsh]=powershell)
+
+shell_also_file() {
+  case "$1" in
+    bash) echo "$HOME/.bashrc" ;;
+    tmux) if [ ! -e "$HOME/.tmux.conf" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf" ]; then echo "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf"; else echo "$HOME/.tmux.conf"; fi ;;
+    pwsh) echo "${XDG_CONFIG_HOME:-$HOME/.config}/powershell/Microsoft.PowerShell_profile.ps1" ;;
+  esac
+}
+shell_also_has() { grep -q "^# redforge-$1-start" "$(shell_also_file "$1")" 2>/dev/null; }
+shell_also_on()  { [[ " $SHELL_ALSO " == *" $1 "* ]]; }
+
+# rf_colors <theme> → RF_C, the theme's 10 colors as 256-color numbers
+RF_C=()
+rf_colors() {
+  local i; read -r -a RF_C <<<"${PROMPT_THEME_COLORS[$1]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  for i in "${!RF_C[@]}"; do case "${RF_C[$i]}" in red) RF_C[i]=1 ;; green) RF_C[i]=2 ;; yellow) RF_C[i]=3 ;; blue) RF_C[i]=4 ;; white) RF_C[i]=7 ;; esac; done
+  [ "${RF_ROOT_VARIANT:-false}" = true ] && { RF_C[0]=196; RF_C[1]=196; RF_C[7]=196; RF_C[8]=231; }
+  return 0
+}
+
+# ── Bash ──
+shell_bash_code() {
+  local style="$PROMPT_STYLE" n i=0
+  rf_colors "$PROMPT_THEME"
+  echo "# style: $style · theme: $PROMPT_THEME   (change with: ./$APP_CMD shell)"
+  echo 'if [[ $- == *i* ]]; then'
+  cat <<'EOF'
+HISTSIZE=50000 HISTFILESIZE=50000 HISTCONTROL=ignoreboth HISTTIMEFORMAT='%F %T  '
+shopt -s histappend checkwinsize
+if fzf --bash >/dev/null 2>&1; then eval "$(fzf --bash)"; fi
+export VIRTUAL_ENV_DISABLE_PROMPT=1
+EOF
+  for n in $SHELL_EXTRAS_ON; do
+    case "$n" in
+      helpers) shell_helpers_code ;;
+      zoxide)  echo 'command -v zoxide >/dev/null && eval "$(zoxide init bash)"' ;;
+      eza)     shell_eza_code ;;
+    esac
+  done
+  if [[ " $SHELL_EXTRAS_ON " == *" helpers "* ]] || [ "$style" = hud ] || shell_engage_on; then shell_target_bash_code; fi
+  shell_engage_on && shell_engage_code bash
+  [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]] && shell_safehist_code bash
+  if shell_engage_on || [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]]; then shell_hist_bash_code; fi
+  if [ "$style" = starship ]; then
+    cat <<'EOF'
+# Kali's ~/.bashrc uses PROMPT_COMMAND to rewrite itself, which would unhook Starship
+[[ ${PROMPT_COMMAND-} == PROMPT_COMMAND=* ]] && PROMPT_COMMAND=
+command -v starship >/dev/null 2>&1 && eval "$(starship init bash)"
+EOF
+  else
+    # RF_FR = color, RF_BFR = the same in bold (as prompt escapes)
+    for n in FR US HO PA AC SY ER; do
+      printf "RF_%s='\\\\[\\\\e[0;38;5;%sm\\\\]' RF_B%s='\\\\[\\\\e[0;1;38;5;%sm\\\\]'\n" "$n" "${RF_C[$i]}" "$n" "${RF_C[$i]}"; i=$((i + 1))
+    done
+    echo "RF_ACN=${RF_C[4]} RF_PAN=${RF_C[3]} RF_ERN=${RF_C[6]} RF_ABG=${RF_C[7]} RF_AFG=${RF_C[8]} RF_BBG=${RF_C[9]}"
+    cat <<'EOF'
+RF_R='\[\e[0m\]' RF_CH='❯' RF_T0='' RF_HN='' RF_TITLE=''
+(( EUID )) || RF_CH='#'
+case "$TERM" in xterm*|rxvt*|alacritty|tmux*|screen*) RF_TITLE='\[\e]0;\u@\h: \w\a\]' ;; esac
+rf_tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
+# Bash can't redraw a finished prompt line, so the time you pressed Enter goes to its right edge —
+# or on a line of its own when the command is too long, or its length isn't known.
+rf_stamp() {
+  [[ $TERM == dumb ]] && return
+  local h p LC_ALL=C.UTF-8; h="$(HISTTIMEFORMAT='' history 1)"; p="${PS1@P}"; p="${p##*$'\n'}"
+  while [[ $p == *$'\001'*$'\002'* ]]; do p="${p%%$'\001'*}${p#*$'\002'}"; done
+  while [[ $p == *$'\e['*m* ]]; do p="${p%%$'\e['*}${p#*$'\e['*m}"; done
+  local n l; read -r n l <<<"$h"
+  if [[ $n != "$RF_HN" && $h != *$'\n'* && $h != *[![:ascii:]]* ]] && (( ${#p} + ${#l} + 12 < COLUMNS )); then
+    printf '\e7\e[1A\e[%dG\e[0;38;5;%sm%(%H:%M:%S)T\e[0m\e8' "$(( COLUMNS - 8 ))" "$RF_ACN" -1
+  else printf '\e[0;38;5;%sm%(%H:%M:%S)T\n\e[0m' "$RF_ACN" -1; fi
+}
+# ${x:$((assignment,0)):0} expands to nothing, but starts the timer in this shell
+PS0='${RF_HN:$((RF_T0=${EPOCHREALTIME/[.,]/},0)):0}$(rf_stamp)'
+rf_pl() {  # bg fg text — one powerline block
+  [[ -n $RF_PV ]] && PS1+="\[\e[0;48;5;$1;38;5;${RF_PV}m\]"
+  PS1+="\[\e[0;1;48;5;$1;38;5;$2m\] $3 "; RF_PV=$1
+}
+rf_prompt() {
+  local rc=$? s=0 d='' v='' e='' RF_PV=''
+  if [[ -n $RF_T0 ]]; then s=$(( (${EPOCHREALTIME/[.,]/} - RF_T0) / 1000000 )); RF_T0=''; fi
+  if   (( s >= 3600 )); then d="took $(( s / 3600 ))h$(( s % 3600 / 60 ))m"
+  elif (( s >= 60 ));   then d="took $(( s / 60 ))m$(( s % 60 ))s"
+  elif (( s >= 2 ));    then d="took ${s}s"; fi
+  history -a
+  RF_HN="$(HISTTIMEFORMAT='' history 1)"; read -r RF_HN _ <<<"$RF_HN"
+  # names go in as '$RF_VENV', never as text: bash would run a $(…) hidden in a folder name
+  RF_VENV="${VIRTUAL_ENV:-}"; RF_VENV="${RF_VENV##*/}"; [[ -n $RF_VENV ]] && v='$RF_VENV'
+EOF
+    case "$style" in
+      classic) cat <<'EOF'
+  [[ -n $v ]] && v="─$RF_BAC$v$RF_FR─" || v='──'
+  [[ -n $d ]] && e="-[$RF_AC$d$RF_FR]"
+  PS1="$RF_FR┌$v($RF_BUS\u$RF_SY💀$RF_BHO\h$RF_FR)-[$RF_PA\w$RF_FR]$e\n$RF_FR└─$RF_BFR"
+  (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
+EOF
+      ;;
+      exegol) cat <<'EOF'
+  [[ -n $v ]] && v="$RF_AC($v) "
+  [[ -n $d ]] && e="$RF_AC$d "
+  PS1="$RF_AC[\D{%b %d, %Y - %H:%M:%S (%Z)}] "
+  (( EUID )) || PS1+="${RF_BER}root "
+  PS1+="$RF_BHO\h $v$e$RF_PA\w $RF_BFR"
+  (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
+EOF
+      ;;
+      hud) cat <<'EOF'
+  rf_target_sync
+  RF_VPN="$(rf_tunip)"
+  PS1="$RF_FR┌─[$RF_AC\D{%H:%M:%S}$RF_FR]"
+  [[ -n $RF_VPN ]]      && PS1+="─[${RF_US}vpn \$RF_VPN$RF_FR]"
+  [[ -n ${ENGAGEMENT:-} ]] && PS1+="─[$RF_BAC\$ENGAGEMENT${RF_REC_ON:+ $RF_ER●}$RF_FR]"
+  [[ -n ${TARGET:-} ]]  && PS1+="─[${RF_BER}target \$TARGET$RF_FR]"
+  [[ -n $v ]]           && PS1+="─[$RF_AC$v$RF_FR]"
+  [[ -n $d ]]           && PS1+="─[$RF_AC$d$RF_FR]"
+  PS1+="\n$RF_FR└─($RF_BUS\u$RF_SY💀$RF_BHO\h$RF_FR)─[$RF_PA\w$RF_FR]"
+  (( rc )) && PS1+="─[$RF_ER✘ $rc$RF_FR]"
+  PS1+="─$RF_BFR"; (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
+EOF
+      ;;
+      minimal) cat <<'EOF'
+  PS1=''; (( EUID )) || PS1="${RF_BER}root "
+  (( rc ))    && PS1+="$RF_ER✘ $rc "
+  [[ -n $d ]] && PS1+="$RF_AC$d "
+  [[ -n $v ]] && PS1+="$RF_AC$v "
+  PS1+="$RF_BPA\w "
+  (( rc )) && PS1+="$RF_ER$RF_CH" || PS1+="$RF_US$RF_CH"
+EOF
+      ;;
+      powerline) cat <<'EOF'
+  PS1=''
+  rf_pl "$RF_ABG" "$RF_AFG" '\u💀\h'
+  rf_pl "$RF_BBG" "$RF_PAN" '\w'
+  [[ -n $v ]] && rf_pl "$RF_ACN" 16 "$v"
+  (( rc ))    && rf_pl "$RF_ERN" 231 "✘ $rc"
+  [[ -n $d ]] && rf_pl "$RF_BBG" "$RF_ACN" "$d"
+  PS1+="\[\e[0;38;5;${RF_PV}m\]\n"
+  (( rc )) && PS1+="$RF_BER$RF_CH" || PS1+="$RF_BUS$RF_CH"
+EOF
+      ;;
+    esac
+    cat <<'EOF'
+  PS1="$RF_TITLE$PS1$RF_R "
+}
+# an array entry, because Kali's ~/.bashrc overwrites the plain variable after the first prompt
+[[ " ${PROMPT_COMMAND[*]-} " == *" rf_prompt "* ]] || PROMPT_COMMAND+=(rf_prompt)
+EOF
+  fi
+  shell_engage_on && shell_engage_tail bash
+  echo "fi"
+}
+
+# settarget/unsettarget for bash: same file and rules as shell_target_code
+shell_target_bash_code() { cat <<'EOF'
+# $TARGET is shared by every open terminal (zsh, bash, PowerShell) until you log out
+RF_TFILE="/run/user/${SUDO_UID:-$UID}"
+if [[ -d $RF_TFILE ]]; then RF_TFILE+=/redforge-target; else RF_TFILE="$HOME/.cache/redforge-target"; fi
+rf_target_ok() { local re='^[][A-Za-z0-9_.:/][][A-Za-z0-9_.:/%,-]*$'; [[ $1 =~ $re ]]; }
+rf_target_sync() {   # RF_TARGET_SHARED = the shared value this shell saw last
+  typeset -f rf_engage_sync >/dev/null && rf_engage_sync
+  [[ -n ${RF_TARGET_HERE:-} ]] && return 0
+  local t=''
+  [[ -f $RF_TFILE && -r $RF_TFILE ]] && t="$(<"$RF_TFILE")"
+  [[ $t == "${RF_TARGET_SHARED:-}" ]] && return 0
+  if [[ -z $t ]]; then
+    [[ ${TARGET:-} == "$RF_TARGET_SHARED" ]] && unset TARGET
+    unset RF_TARGET_SHARED
+  elif rf_target_ok "$t"; then export TARGET="$t" RF_TARGET_SHARED="$t"; fi
+  return 0
+}
+settarget() {
+  local here=''
+  [[ ${1:-} == --here ]] && { here=1; shift; }
+  if [[ -z ${1:-} ]]; then rf_target_sync; echo "TARGET=${TARGET:-(not set)}   usage: settarget [--here] <ip|host|range|url>"; return 0; fi
+  rf_target_ok "$1" || { printf "settarget: '%s' doesn't look like an IP, host name, range or URL\n" "$1" >&2; return 1; }
+  if [[ -z $here && $UID -eq 0 && -n ${SUDO_UID:-} ]]; then here=1; echo "(root shell: set here only — run settarget as your user to set it everywhere)"; fi
+  if [[ -n $here ]]; then RF_TARGET_HERE=1; export TARGET="$1"; echo "TARGET=$TARGET  (this terminal only)"; return 0; fi
+  mkdir -p "${RF_TFILE%/*}" && ( umask 077; printf '%s\n' "$1" > "$RF_TFILE.$$" ) && mv -f "$RF_TFILE.$$" "$RF_TFILE" || return 1
+  unset RF_TARGET_HERE; export TARGET="$1" RF_TARGET_SHARED="$1"
+  typeset -f rf_engage_target >/dev/null && rf_engage_target "$1"
+  echo "TARGET=$TARGET  (all terminals, until you log out)"
+}
+unsettarget() {
+  if [[ -n ${RF_TARGET_HERE:-} ]]; then unset RF_TARGET_HERE TARGET RF_TARGET_SHARED; rf_target_sync
+  elif [[ $UID -eq 0 && -n ${SUDO_UID:-} ]]; then unset TARGET
+  else rm -f "$RF_TFILE"; unset TARGET RF_TARGET_SHARED; typeset -f rf_engage_target >/dev/null && rf_engage_target ""; fi
+  return 0
+}
+rf_target_sync
+# read it again right before each command, unless you use bash's DEBUG trap for something yourself
+[[ -z $(trap -p DEBUG) ]] && trap 'RF_ARG=$_; [[ -n ${COMP_LINE-} ]] || rf_target_sync; : "$RF_ARG"' DEBUG   # ends with : to keep $_
+EOF
+}
+
+# ── tmux ──
+RF_TMUX_OPTS=(status-interval status-style status-left status-left-length status-right status-right-length
+  window-status-format window-status-current-format window-status-separator pane-border-style pane-active-border-style message-style mode-style)
+shell_tmux_script() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/redforge/tmux-status.sh"; }
+shell_tmux_code() {
+  rf_colors "$PROMPT_THEME"
+  local fr="colour${RF_C[0]}" pa="colour${RF_C[3]}" ac="colour${RF_C[4]}" abg="colour${RF_C[7]}" afg="colour${RF_C[8]}" bbg="colour${RF_C[9]}" s
+  s="$(shell_tmux_script)"; [[ $s == "$HOME/"* ]] && s="\~/${s#"$HOME"/}"   # survives a username change
+  cat <<EOF
+# theme: $PROMPT_THEME   (change with: ./$APP_CMD shell)
+set -g status-interval 5
+set -g status-style "bg=$bbg,fg=$pa"
+set -g status-left-length 30
+set -g status-left "#[bg=$abg,fg=$afg,bold] #S #[default] "
+set -g window-status-separator ""
+set -g window-status-format " #I:#W#F "
+set -g window-status-current-format "#[bg=$ac,fg=colour16,bold] #I:#W#F #[default]"
+set -g status-right-length 100
+set -g status-right "#(sh $s)#[fg=$ac] %H:%M #[bg=$abg,fg=$afg,bold] #h "
+set -g pane-border-style "fg=colour240"
+set -g pane-active-border-style "fg=$fr"
+set -g message-style "bg=$abg,fg=$afg"
+set -g mode-style "bg=$ac,fg=colour16"
+EOF
+}
+shell_tmux_status_code() {
+  rf_colors "$PROMPT_THEME"
+  cat <<EOF
+#!/bin/sh
+# Written by RedForge for tmux's status bar: the VPN IP and settarget's target.
+us=colour${RF_C[1]} ac=colour${RF_C[4]} er=colour${RF_C[6]}
+EOF
+  cat <<'EOF'
+ip=$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}')
+f=/run/user/$(id -u); if [ -d "$f" ]; then f=$f/redforge-target; else f=$HOME/.cache/redforge-target; fi
+t=; [ -f "$f" ] && [ -r "$f" ] && t=$(head -n 1 "$f" | cut -c1-60)
+case "$t" in *[!][A-Za-z0-9_.:/%,-]*) t= ;; esac   # nothing tmux could read as a format
+e="${f%target}engage"; n=; l=
+[ -f "$e" ] && [ -r "$e" ] && { n=$(sed -n 1p "$e" | cut -c1-40); l=$(sed -n 4p "$e"); }
+case "$n" in *[!A-Za-z0-9._-]*) n= ;; esac
+[ -n "$ip" ] && printf '#[fg=%s] vpn %s ' "$us" "$ip"
+if [ -n "$n" ]; then printf '#[fg=%s,bold] %s#[nobold] ' "$ac" "$n"; [ "$l" = yes ] && printf '#[fg=%s]● ' "$er"; fi
+[ -n "$t" ] && printf '#[fg=%s,bold] target %s #[nobold]' "$er" "$t"
+exit 0
+EOF
+}
+shell_tmux_running() { command -v tmux >/dev/null 2>&1 && tmux list-sessions >/dev/null 2>&1; }
+
+# ── PowerShell ──
+rf_sgr() {  # "fg=231,bold" → 38;5;231;1
+  local out="" p IFS=,
+  for p in $1; do
+    case "$p" in
+      fg=green) p=2 ;; fg=yellow) p=3 ;; fg=blue) p=4 ;; fg=red) p=1 ;; fg=white) p=7 ;; fg=*) p="${p#fg=}" ;;
+      bold) out+=";1"; continue ;; underline) out+=";4"; continue ;; *) continue ;;
+    esac
+    out+=";38;5;$p"
+  done
+  printf '%s' "${out#;}"
+}
+shell_pwsh_code() {
+  local style="$PROMPT_STYLE" line helpers=false
+  [[ " $SHELL_EXTRAS_ON " == *" helpers "* ]] && helpers=true
+  declare -A H=()
+  while IFS= read -r line; do H[${line%%=*}]="${line#*=}"; done < <(prompt_hl_styles "$PROMPT_THEME")
+  rf_colors "$PROMPT_THEME"
+  cat <<EOF
+# style: $style · theme: $PROMPT_THEME   (change with: ./$APP_CMD shell)
+\$env:VIRTUAL_ENV_DISABLE_PROMPT = '1'
+if (Get-Module PSReadLine) {
+  Set-PSReadLineOption -Colors @{
+    Command = "\`e[$(rf_sgr "${H[command]}")m"; Parameter = "\`e[$(rf_sgr "${H[single-hyphen-option]}")m"; String = "\`e[$(rf_sgr "${H[single-quoted-argument]}")m"
+    Operator = "\`e[$(rf_sgr "${H[commandseparator]}")m"; Keyword = "\`e[$(rf_sgr "${H[reserved-word]}")m"; Variable = "\`e[38;5;${RF_C[4]}m"
+    Comment = "\`e[38;5;242m"; Error = "\`e[1;38;5;196m"; InlinePrediction = "\`e[$(rf_sgr "${H[ghost]}")m"
+  }
+}
+EOF
+  if [ "$helpers" = true ]; then cat <<'EOF'
+# pentest helpers
+function global:myip  { & sh -c "ip -4 -o addr show | awk '`$2 != \`"lo\`" {split(`$4, s, \`"/\`"); printf \`"%-10s %s\n\`", `$2, s[1]}'" }
+function global:tunip { rf_tunip }
+function global:serve  { param([int]$Port = 8000) $ip = rf_tunip; if (-not $ip) { $ip = (& hostname -I).Split(' ')[0] }; "serving $PWD on http://${ip}:$Port/"; & python3 -m http.server $Port }
+function global:listen { param([int]$Port = 4444) if (Get-Command rlwrap -ErrorAction Ignore) { & rlwrap -cAr nc -lvnp $Port } else { & nc -lvnp $Port } }
+EOF
+  fi
+  [[ " $SHELL_EXTRAS_ON " == *" zoxide "* ]] && echo 'if (Get-Command zoxide -ErrorAction Ignore) { Invoke-Expression (& { (zoxide init powershell | Out-String) }) }'
+  cat <<'EOF'
+function global:rf_tunip { foreach ($l in (& ip -4 -o addr show 2>$null)) { if ($l -match '^\d+:\s+(tun|wg)\S*\s+inet\s+([\d.]+)') { return $Matches[2] } } }
+EOF
+  if [ "$helpers" = true ] || [ "$style" = hud ] || shell_engage_on; then cat <<'EOF'
+# $TARGET (and $env:TARGET) is shared by every open terminal (zsh, bash, PowerShell) until you log out
+$global:RF_TFile = "/run/user/$(& id -u)"
+$global:RF_TFile = if (Test-Path $RF_TFile) { "$RF_TFile/redforge-target" } else { "$HOME/.cache/redforge-target" }
+$global:RF_THere = $false; $global:RF_TOk = '^[\]\[A-Za-z0-9_.:/][\]\[A-Za-z0-9_.:/%,-]*\z'
+function global:rf_target_set($t) { if ($t) { $env:TARGET = $t } else { Remove-Item Env:TARGET -ErrorAction Ignore }; $global:TARGET = $t }
+function global:rf_target_sync {
+  if ($global:RF_EngOn) { rf_engage_sync }
+  if ($global:RF_THere) { return }
+  $t = ''; try { $t = [IO.File]::ReadAllText($global:RF_TFile).Trim() } catch { }
+  if ($t -ceq "$env:RF_TARGET_SHARED") { if ($env:TARGET) { $global:TARGET = $env:TARGET }; return }
+  if (-not $t) { if ($env:TARGET -ceq $env:RF_TARGET_SHARED) { rf_target_set $null }; Remove-Item Env:RF_TARGET_SHARED -ErrorAction Ignore }
+  elseif ($t -cmatch $global:RF_TOk) { rf_target_set $t; $env:RF_TARGET_SHARED = $t }
+}
+function global:settarget {
+  param([Parameter(Position = 0)][string]$Target, [switch]$Here)
+  if ($Target -eq '--here') { $Here = $true; $Target = "$args" }
+  if (-not $Target) { rf_target_sync; "TARGET=$(if ($env:TARGET) { $env:TARGET } else { '(not set)' })   usage: settarget [-Here] <ip|host|range|url>"; return }
+  if ($Target -cnotmatch $global:RF_TOk) { Write-Error "settarget: '$Target' doesn't look like an IP, host name, range or URL"; return }
+  if ($Here) { $global:RF_THere = $true; rf_target_set $Target; "TARGET=$Target  (this terminal only)"; return }
+  $dir = Split-Path $global:RF_TFile; if (-not (Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
+  $tmp = "$($global:RF_TFile).$PID"
+  [IO.File]::WriteAllText($tmp, ''); & chmod 600 $tmp; [IO.File]::WriteAllText($tmp, "$Target`n"); [IO.File]::Move($tmp, $global:RF_TFile, $true)
+  $global:RF_THere = $false; rf_target_set $Target; $env:RF_TARGET_SHARED = $Target
+  if ($global:RF_EngOn) { rf_engage_target $Target }
+  "TARGET=$Target  (all terminals, until you log out)"
+}
+function global:unsettarget {
+  if ($global:RF_THere) { $global:RF_THere = $false; rf_target_set $null; Remove-Item Env:RF_TARGET_SHARED -ErrorAction Ignore; rf_target_sync; return }
+  Remove-Item $global:RF_TFile -ErrorAction Ignore; rf_target_set $null; Remove-Item Env:RF_TARGET_SHARED -ErrorAction Ignore
+  if ($global:RF_EngOn) { rf_engage_target '' }
+}
+rf_target_sync
+EOF
+    shell_engage_on && shell_engage_pwsh_code
+  else echo 'function global:rf_target_sync { }'; fi
+  [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]] && shell_safehist_pwsh_code
+  if [ "$style" = starship ]; then
+    echo 'if (Get-Command starship -ErrorAction Ignore) { Invoke-Expression (& starship init powershell | Out-String) }'
+    return 0
+  fi
+  echo "\$global:RF_C = @{ FR = ${RF_C[0]}; US = ${RF_C[1]}; HO = ${RF_C[2]}; PA = ${RF_C[3]}; AC = ${RF_C[4]}; SY = ${RF_C[5]}; ER = ${RF_C[6]}; ABG = ${RF_C[7]}; AFG = ${RF_C[8]}; BBG = ${RF_C[9]} }"
+  cat <<'EOF'
+$global:RF_Stamp = $false; $global:RF_Rc = 0; $global:RF_Dur = ''; $global:RF_Last = -1; $global:RF_Fits = $false
+function global:rf_c($Name, $Text, [switch]$Bold) { "`e[0;$(if ($Bold) { '1;' })38;5;$($global:RF_C[$Name])m$Text" }
+function global:rf_pl($Bg, $Fg, $Text) {
+  $o = ''; if ($null -ne $global:RF_Prev) { $o = "`e[0;48;5;${Bg};38;5;$($global:RF_Prev)m`u{e0b0}" }
+  $global:RF_Prev = $Bg; "$o`e[0;1;48;5;${Bg};38;5;${Fg}m $Text "
+}
+function global:prompt {
+  $ok = $?; $code = $global:LASTEXITCODE
+  if (-not $global:RF_Stamp) {   # not when Enter redraws it: that must keep the last command's result
+    $global:RF_Rc = if ($ok) { 0 } elseif ($code) { $code } else { 1 }
+    $global:RF_Dur = ''
+    $h = Get-History -Count 1
+    if ($h -and $h.Id -ne $global:RF_Last) {
+      $global:RF_Last = $h.Id; $t = $h.EndExecutionTime - $h.StartExecutionTime
+      if ($t.TotalSeconds -ge 3600) { $global:RF_Dur = "took $([int][math]::Floor($t.TotalHours))h$($t.Minutes)m" }
+      elseif ($t.TotalSeconds -ge 60) { $global:RF_Dur = "took $($t.Minutes)m$($t.Seconds)s" }
+      elseif ($t.TotalSeconds -ge 2) { $global:RF_Dur = "took $($t.Seconds)s" }
+    }
+    rf_target_sync
+  }
+  $rc = $global:RF_Rc; $d = $global:RF_Dur; $now = Get-Date
+  $st = if ($global:RF_Stamp) { $now.ToString('HH:mm:ss') } else { '' }
+  $u = [Environment]::UserName; $m = [Environment]::MachineName.Split('.')[0]; $root = $u -eq 'root'
+  $p = $PWD.Path; if ($p -ceq $HOME) { $p = '~' } elseif ($p.StartsWith("$HOME/")) { $p = '~' + $p.Substring($HOME.Length) }
+  $v = if ($env:VIRTUAL_ENV) { Split-Path $env:VIRTUAL_ENV -Leaf } else { '' }
+  $ch = if ($root) { '#' } else { '❯' }
+EOF
+  case "$style" in
+    classic) cat <<'EOF'
+  $o = (rf_c FR '┌') + $(if ($v) { (rf_c FR '─') + (rf_c AC $v -Bold) + (rf_c FR '─') } else { '──' }) + '(' + (rf_c US $u -Bold) + (rf_c SY '💀') + (rf_c HO $m -Bold) + (rf_c FR ')-[') + (rf_c PA $p) + (rf_c FR ']')
+  if ($d)  { $o += '-[' + (rf_c AC $d) + (rf_c FR ']') }
+  if ($st) { $o += '-[' + (rf_c AC $st) + (rf_c FR ']') }
+  $o += "`n" + (rf_c FR '└─') + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
+EOF
+    ;;
+    exegol) cat <<'EOF'
+  $o = (rf_c AC "[$($now.ToString('MMM dd, yyyy - HH:mm:ss')) ($global:RF_Zone)] ") + $(if ($root) { rf_c ER 'root ' -Bold }) + (rf_c HO "$m " -Bold)
+  if ($v) { $o += rf_c AC "($v) " }
+  if ($d) { $o += rf_c AC "$d " }
+  $o += (rf_c PA "$p ") + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
+EOF
+    ;;
+    hud) cat <<'EOF'
+  $o = (rf_c FR '┌─[') + (rf_c AC $now.ToString('HH:mm:ss')) + (rf_c FR ']')
+  if (-not $global:RF_Stamp) { $global:RF_Vpn = rf_tunip }
+  if ($global:RF_Vpn) { $o += '─[' + (rf_c US "vpn $($global:RF_Vpn)") + (rf_c FR ']') }
+  if ($env:ENGAGEMENT) { $o += '─[' + (rf_c AC $env:ENGAGEMENT -Bold) + (rf_c FR ']') }
+  if ($env:TARGET)    { $o += '─[' + (rf_c ER "target $env:TARGET" -Bold) + (rf_c FR ']') }
+  if ($v) { $o += '─[' + (rf_c AC $v) + (rf_c FR ']') }
+  if ($d) { $o += '─[' + (rf_c AC $d) + (rf_c FR ']') }
+  $o += "`n" + (rf_c FR '└─(') + (rf_c US $u -Bold) + (rf_c SY '💀') + (rf_c HO $m -Bold) + (rf_c FR ')─[') + (rf_c PA $p) + (rf_c FR ']')
+  if ($rc) { $o += '─[' + (rf_c ER "✘ $rc") + (rf_c FR ']') }
+  $o += '─' + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
+EOF
+    ;;
+    minimal) cat <<'EOF'
+  $o = $(if ($st) { rf_c AC "$st " }) + $(if ($root) { rf_c ER 'root ' -Bold }) + $(if ($rc) { rf_c ER "✘ $rc " }) + $(if ($d) { rf_c AC "$d " }) + $(if ($v) { rf_c AC "$v " })
+  $o += (rf_c FR 'PS ') + (rf_c PA "$p " -Bold) + $(if ($rc) { rf_c ER $ch } else { rf_c US $ch })
+EOF
+    ;;
+    powerline) cat <<'EOF'
+  $c = $global:RF_C; $global:RF_Prev = $null
+  $o = (rf_pl $c.ABG $c.AFG "$u💀$m") + (rf_pl $c.BBG $c.PA $p)
+  if ($v)  { $o += rf_pl $c.AC 16 $v }
+  if ($rc) { $o += rf_pl $c.ER 231 "✘ $rc" }
+  if ($d)  { $o += rf_pl $c.BBG $c.AC $d }
+  if ($st) { $o += rf_pl $c.BBG $c.PA $st }
+  $o += "`e[0;38;5;$($global:RF_Prev)m`u{e0b0}`n" + (rf_c FR 'PS ') + $(if ($rc) { rf_c ER $ch -Bold } else { rf_c US $ch -Bold })
+EOF
+    ;;
+  esac
+  cat <<'EOF'
+  # redrawing on Enter needs a prompt that doesn't wrap, with room for the time
+  $w = 80; try { $w = [Console]::WindowWidth } catch { }
+  $global:RF_Fits = -not (($o -replace '\e\[[\d;]*m', '') -split "`n" | Where-Object { $_.Length + 14 -ge $w })
+  $global:LASTEXITCODE = $code
+  "`e]0;PS ${u}@${m}: $p`a$o`e[0m "
+}
+EOF
+  [ "$style" = exegol ] && echo '$global:RF_Zone = (& date +%Z)'
+  case "$style" in classic|hud|powerline) line=1 ;; *) line=0 ;; esac
+  cat <<EOF
+if (Get-Module PSReadLine) {
+  Set-PSReadLineOption -ExtraPromptLineCount $line
+EOF
+  cat <<'EOF'
+  # stamp the prompt with the time you press Enter, and pick up a target set in another terminal
+  Set-PSReadLineKeyHandler -Key Enter -BriefDescription RedForgeEnter -Description 'Stamp the time, then run the command' -ScriptBlock {
+    $line = $null; $cur = $null
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cur)
+    rf_target_sync
+    if ($line.Trim() -and $global:RF_Fits -and -not $line.Contains("`n")) {
+      $global:RF_Stamp = $true
+      try { [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt() } finally { $global:RF_Stamp = $false }
+    }
+    [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+  }
+}
+EOF
+}
+
+# ── write / remove ──
+shell_also_write() {  # bash|tmux|pwsh
+  local t="$1" f code s
+  f="$(shell_also_file "$t")"
+  code="$("shell_${t}_code")"
+  if [ "$t" = bash ] && ! bash -n <<<"$code" 2>/dev/null; then error "The Bash block doesn't parse — ~/.bashrc wasn't changed."; return 1; fi
+  mkdir -p "$(dirname "$f")" || return 1
+  if [ -s "$f" ]; then shell_backup_zshrc "$f" || return 1; else touch "$f" || return 1; fi
+  shell_strip_legacy "$f"
+  { echo ""; echo "# redforge-$t-start"; printf '%s\n' "$code"; echo "# redforge-$t-end"; } >> "$f" || return 1
+  if [ "$t" = tmux ]; then
+    s="$(shell_tmux_script)"; mkdir -p "$(dirname "$s")" && shell_tmux_status_code > "$s"
+    if shell_tmux_running; then
+      s="$(mktemp)"; printf '%s\n' "$code" > "$s"
+      tmux source-file "$s" 2>/dev/null && note "Your running tmux sessions have the new status bar already."
+      rm -f "$s"
+    fi
+  fi
+  info "${SHELL_ALSO_LABEL[$t]%% —*}: ${f/#$HOME/\~}"
+}
+shell_also_remove() {  # bash|tmux|pwsh
+  local t="$1" f o
+  shell_also_has "$t" || return 0
+  f="$(shell_also_file "$t")"
+  shell_backup_zshrc "$f" || return 1
+  shell_strip_legacy "$f"
+  [ -s "$f" ] || [ -L "$f" ] || rm -f "$f"
+  if [ "$t" = tmux ]; then
+    rm -f "$(shell_tmux_script)"
+    if shell_tmux_running; then
+      for o in "${RF_TMUX_OPTS[@]}"; do tmux set -gu "$o" 2>/dev/null; done
+      [ -f "$f" ] && tmux source-file "$f" 2>/dev/null
+    fi
+  fi
+  info "${SHELL_ALSO_LABEL[$t]%% —*}: RedForge's part is out of ${f/#$HOME/\~}"
+}
+# Bring all three in line with SHELL_ALSO: write the chosen ones, take RedForge out of the others
+shell_also_apply() {
+  local t keep=""
+  if [ "$DRY_RUN" = true ]; then
+    for t in "${SHELL_ALSO_ALL[@]}"; do
+      if shell_also_on "$t"; then echo -e "${DIM}[dry-run]${NC} would write the same look to $(shell_also_file "$t") (backup first)"
+      elif shell_also_has "$t"; then echo -e "${DIM}[dry-run]${NC} would take RedForge's part out of $(shell_also_file "$t") (backup first)"; fi
+    done
+    return 0
+  fi
+  for t in "${SHELL_ALSO_ALL[@]}"; do
+    if ! shell_also_on "$t"; then shell_also_remove "$t"; continue; fi
+    if ! command -v "${SHELL_ALSO_CMD[$t]}" >/dev/null 2>&1; then warn "${SHELL_ALSO_LABEL[$t]%% —*} isn't installed — skipped."; continue; fi
+    shell_also_write "$t" && keep+="${keep:+ }$t" || warn "${SHELL_ALSO_LABEL[$t]%% —*} wasn't set up."
+  done
+  SHELL_ALSO="$keep"
+  shell_conf_save
+}
+
+shell_pick_also() {
+  local t on st i got=""
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="4/4  Same look in…"
+  _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
+  for t in "${SHELL_ALSO_ALL[@]}"; do
+    st=""; command -v "${SHELL_ALSO_CMD[$t]}" >/dev/null 2>&1 || st="will be installed"
+    if [ "$SHELL_ALSO_SET" = true ]; then shell_also_on "$t" && on=1 || on=0
+    else [ -z "$st" ] && on=1 || on=0; fi     # first time: whatever this machine already has
+    ui_item "${SHELL_ALSO_LABEL[$t]}" "$t" "${SHELL_ALSO_DESC[$t]}" "$st" "$DIM" "$on"
+  done
+  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter apply · esc back"
+  ui_run
+  [ "$UI_RET" = enter ] || return 1
+  for ((i = 0; i < UI_N; i++)); do [ "${UI_SEL[$i]}" = 1 ] && got+="${UI_VAL[$i]} "; done
+  SHELL_ALSO="${got% }"; SHELL_ALSO_SET=true
+}
+# ═════════════════════════════════════════════════════════════════
+# ENGAGEMENT TOOLS (shell extras "engage" and "safehist")
+#
+# engage    one command that sets the client's folder, target and domain in every open terminal,
+#           and can record terminals. A small Python program (engage.py) does the file work; the
+#           shells only read the result. State: /run/user/<uid>/redforge-engage (gone at logout),
+#           saved values: <engagement folder>/engagement.conf (parsed, never executed).
+# safehist  commands with a password, hash or token in them stay out of the history file.
+# ═════════════════════════════════════════════════════════════════
+shell_engage_on() { [[ " $SHELL_EXTRAS_ON " == *" engage "* ]]; }
+shell_engage_file() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/redforge/engage.py"; }
+shell_engage_install() {
+  local f; f="$(shell_engage_file)"
+  if ! shell_engage_on; then rm -f "$f"; return 0; fi
+  mkdir -p "$(dirname "$f")" && shell_engage_py > "$f.new" && mv -f "$f.new" "$f"
+}
+
+shell_engage_py() { cat <<'PYEOF'
+#!/usr/bin/env python3
+"""engage - RedForge's engagement helper. The shell function of the same name runs this file.
+Written by RedForge (./redforge shell); changes here are overwritten."""
+import datetime, difflib, os, re, sys, tempfile
+
+BASE = os.path.expanduser(os.environ.get("ENGAGEMENTS_DIR") or "~/engagements")
+TFILE = os.environ.get("RF_TFILE") or ""
+STATE = TFILE[:-len("target")] + "engage" if TFILE.endswith("redforge-target") else ""
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+TARGET = re.compile(r"[\]\[A-Za-z0-9_.:/][\]\[A-Za-z0-9_.:/%,-]*\Z")
+DOMAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z")
+RESERVED = {"off", "log", "list", "transcript", "help", "target"}
+USAGE = """usage:
+  engage                       what's active, and your engagements
+  engage <name>                switch to it (creates ~/engagements/<name> the first time)
+      [--target <ip|host|range|url>] [--domain <domain>]
+  engage --domain <domain>     change the active one (same for --target; 'none' clears)
+  engage log on|off            record terminals of this engagement (off unless you turn it on)
+  engage transcript [name]     turn the recordings into one readable text file
+  engage off                   leave: clears the target and domain in every terminal
+In your commands: $TARGET  $DOMAIN  $ENGAGEMENT  $ENGDIR"""
+
+
+def die(msg):
+    sys.exit("engage: " + msg)
+
+
+def short(p):
+    h = os.path.expanduser("~")
+    return "~" + p[len(h):] if p.startswith(h + "/") else p
+
+
+def write(path, text):
+    """Private and all-or-nothing."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".rf-")   # mkstemp: 0600
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def folder(name):
+    return os.path.join(BASE, name)
+
+
+def load(name):
+    c = {"TARGET": "", "DOMAIN": "", "LOG": "no"}
+    try:
+        with open(folder(name) + "/engagement.conf", errors="replace") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in c:
+                    c[k] = v
+    except OSError:
+        pass
+    # the file may be edited by hand or come from someone else: drop anything odd
+    if not TARGET.match(c["TARGET"]): c["TARGET"] = ""
+    if not DOMAIN.match(c["DOMAIN"]): c["DOMAIN"] = ""
+    if c["LOG"] != "yes": c["LOG"] = "no"
+    return c
+
+
+def save(name, c):
+    write(folder(name) + "/engagement.conf",
+          "# written by engage; safe to edit\n" + "".join(f"{k}={c[k]}\n" for k in ("TARGET", "DOMAIN", "LOG")))
+
+
+def names():
+    try:
+        return sorted(n for n in os.listdir(BASE) if NAME.match(n) and os.path.isfile(folder(n) + "/engagement.conf"))
+    except OSError:
+        return []
+
+
+def active():
+    try:
+        with open(STATE) as f:
+            n = f.readline().rstrip("\n")
+        return n if NAME.match(n) and os.path.isdir(folder(n)) else None
+    except OSError:
+        return None
+
+
+def activate(name, c, target=True):
+    write(STATE, f"{name}\n{folder(name)}\n{c['DOMAIN']}\n{c['LOG']}\n")
+    if target:
+        if c["TARGET"]:
+            write(TFILE, c["TARGET"] + "\n")
+        elif os.path.lexists(TFILE):
+            os.unlink(TFILE)   # never carry one client's target into another
+
+
+def show(name, c):
+    print(f"{name}  {short(folder(name))}")
+    print(f"  target  {c['TARGET'] or '(none yet: settarget <ip>)'}")
+    print(f"  domain  {c['DOMAIN'] or '(none: engage --domain <domain>)'}")
+    print(f"  record  {'on - terminals are saved in logs/' if c['LOG'] == 'yes' else 'off (engage log on)'}")
+
+
+def cmd_show():
+    a = active()
+    if a:
+        show(a, load(a))
+    else:
+        print("No engagement is active.")
+    rest = [n for n in names() if n != a]
+    if rest:
+        print("\nOthers:" if a else "\nYour engagements:")
+        w = max(map(len, rest))
+        for n in rest:
+            c = load(n)
+            print(f"  {n:<{w}}  " + "  ".join(x for x in (c["TARGET"], c["DOMAIN"], "record on" if c["LOG"] == "yes" else "") if x))
+    elif not a:
+        print("Start one with: engage <name>")
+
+
+def options(args):
+    o = {}
+    while args:
+        k, eq, v = args.pop(0).partition("=")
+        if k not in ("--target", "--domain"):
+            die(f"unknown option {k!r}\n{USAGE}")
+        if not eq:
+            if not args:
+                die(f"{k} needs a value")
+            v = args.pop(0)
+        v = "" if v == "none" else v
+        if v and not (TARGET if k == "--target" else DOMAIN).match(v):
+            die(f"{v!r} doesn't look like a {k[2:]}")
+        o[k[2:].upper()] = v
+    return o
+
+
+def cmd_switch(name, args):
+    if not NAME.match(name):
+        die("use letters, digits, dots, dashes and underscores for the name")
+    o = options(args)
+    d = folder(name)
+    new = name not in names()
+    if new:
+        near = difflib.get_close_matches(name, names(), 1, 0.75)
+        if near and sys.stdin.isatty():
+            try:
+                a = input(f"There's no {name!r} yet, but there is {near[0]!r}. Create a new one called {name!r}? [y/N]: ")
+            except (EOFError, KeyboardInterrupt):
+                a = ""
+            if a.strip().lower() not in ("y", "yes"):
+                sys.exit("Nothing changed.")
+        old = os.path.isdir(d)
+        if not old:
+            os.makedirs(BASE, exist_ok=True)
+            os.mkdir(d, 0o700)
+            for sub in ("scans", "loot"):
+                os.mkdir(f"{d}/{sub}", 0o700)
+            write(d + "/notes.md", f"# {name}\n\nStarted {datetime.date.today()}\n")
+        print(f"{'Using your existing folder' if old else 'Created'} {short(d)}")
+    c = dict(load(name), **o)
+    save(name, c)
+    activate(name, c)
+    show(name, c)
+
+
+def need():
+    a = active()
+    if not a:
+        die("no engagement is active. Start one with: engage <name>")
+    return a
+
+
+def cmd_change(args):
+    a, o = need(), options(args)
+    c = dict(load(a), **o)
+    save(a, c)
+    activate(a, c, "TARGET" in o)
+    show(a, c)
+
+
+def cmd_target(args):   # called by settarget / unsettarget
+    a = active()
+    if a and len(args) == 1 and (args[0] == "" or TARGET.match(args[0])):
+        c = load(a)
+        if c["TARGET"] != args[0]:
+            save(a, dict(c, TARGET=args[0]))
+
+
+def cmd_off():
+    for f in (STATE, TFILE):
+        if os.path.lexists(f):
+            os.unlink(f)
+    print("Left the engagement: target and domain are cleared in every terminal.")
+
+
+def cmd_log(args):
+    a = need()
+    c = load(a)
+    logs = folder(a) + "/logs"
+    if args in (["on"], ["off"]):
+        c["LOG"] = "yes" if args == ["on"] else "no"
+        if args == ["on"]:
+            os.makedirs(logs, mode=0o700, exist_ok=True)
+            os.chmod(logs, 0o700)
+        save(a, c)
+        activate(a, c, False)
+        if args == ["on"]:
+            print(f"Recording is on for {a}: this terminal and every new one, until 'engage log off'.")
+            print(f"Everything shown on screen is saved in {short(logs)}, passwords and hashes included. Only you can read it.")
+        else:
+            print(f"Recording is off for {a}. What was recorded stays in {short(logs)}.")
+    elif not args:
+        raws = [e for e in os.scandir(logs) if e.name.endswith(".raw")] if os.path.isdir(logs) else []
+        size = sum(e.stat().st_size for e in raws)
+        print(f"Recording is {'on' if c['LOG'] == 'yes' else 'off'} for {a}. {len(raws)} recorded terminal(s), {size / 1048576:.1f} MB in {short(logs)}")
+        if raws:
+            print("Read them as text: engage transcript")
+    else:
+        die("use: engage log on|off")
+
+
+# ---- transcript: recordings -> text ----
+FULLSCREEN = re.compile(rb"\x1b\[\?(?:1049|1047|47)h.*?(?:\x1b\[\?(?:1049|1047|47)l|\Z)", re.S)
+ZSH_EOL = re.compile(rb"(?:\x1b\[1m)?\x1b\[7m[%#]\x1b\[27m(?:\x1b\[1m)?\x1b\[0m *\r ?\r?(?:\x1b\[[0-9;?]*[A-Za-z]|\r)*\Z")
+ESC = re.compile(r"\x1b(?:\[([0-9;?<=>!]*)[ -/]*([@-~])|[\]PX^_].*?(?:\x07|\x1b\\|\Z)|[()*+#%].|.|\Z)", re.S)
+
+
+def render(raw):
+    """What was left on the screen: applies carriage returns, backspaces and cursor moves."""
+    raw = ZSH_EOL.sub(b"", raw)
+    raw = FULLSCREEN.sub("\r\n[full-screen program]\r\n".encode(), raw)
+    s = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+    if not re.search("[\x00-\x08\x0b-\x1f\x7f]", s):
+        return s.strip("\n")
+    rows, r, c, i, n = [[]], 0, 0, 0, len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\x1b":
+            m = ESC.match(s, i)
+            i = m.end()
+            p, f = m.group(1), m.group(2)
+            if not f or p[:1] in ("?", ">", "<", "=", "!"):
+                continue
+            a = [int(x) if x else 0 for x in p.split(";")]
+            k = min(max(a[0], 1), 5000)
+            row = rows[r]
+            if f == "A": r = max(0, r - k)
+            elif f == "B": r = min(len(rows) - 1, r + k)
+            elif f == "C": c += k
+            elif f == "D": c = max(0, c - k)
+            elif f == "G": c = k - 1
+            elif f == "K":
+                if a[0] == 0: del row[c:]
+                elif a[0] == 1: row[:c + 1] = [" "] * min(c + 1, len(row))
+                else: row.clear()
+            elif f == "J":
+                if a[0] == 0:
+                    del row[c:]
+                    del rows[r + 1:]
+                elif a[0] >= 2 and any(rows[-1]):   # cleared screen: keep what was there, go on below
+                    rows.append([])
+                    r, c = len(rows) - 1, 0
+            elif f == "H" and a[0] <= 1:
+                r, c = len(rows) - 1, 0
+            elif f == "P": del row[c:c + k]
+            elif f == "X": row[c:c + k] = [" "] * len(row[c:c + k])
+            elif f == "@" and c <= len(row): row[c:c] = [" "] * k
+            continue
+        i += 1
+        if ch == "\n":
+            r, c = r + 1, 0
+            if r == len(rows): rows.append([])
+        elif ch == "\r": c = 0
+        elif ch == "\b": c = max(0, c - 1)
+        elif ch == "\t":
+            row = rows[r]
+            e = c + 8 - c % 8
+            if c >= len(row): row.extend(" " * (e - len(row)))
+            c = e
+        elif ch >= " " and ch != "\x7f":
+            row = rows[r]
+            if c > len(row): row.extend(" " * (c - len(row)))
+            row[c:c + 1] = [ch]
+            c += 1
+    return "\n".join("".join(x).rstrip() for x in rows).strip("\n")
+
+
+def session(path, name):
+    """[(start, text)] for one recorded terminal"""
+    with open(path, "rb") as f:
+        raw = f.read()
+    with open(path[:-4] + ".cmds", "rb") as f:
+        q = [x.decode("utf-8", "replace") for x in f.read().split(b"\0")][:-1]
+    if len(q) < 3 or q[0] != "RF1" or not re.match(r"[0-9a-f]{16}\Z", q[1]):
+        return []
+    # the random id keeps anything a remote host prints from posing as one of our marks
+    marks, starts, ends, i = {}, {}, {}, 3
+    for m in re.finditer(rb"\x1b\]7757;" + q[1].encode() + rb";([SE]);(\d+)\x07", raw):
+        marks.setdefault((m[1].decode(), int(m[2])), m.span())
+    while i < len(q):
+        if q[i] == "S" and i + 6 <= len(q):
+            starts[int(q[i + 1])] = q[i + 2:i + 6]
+            i += 6
+        elif q[i] == "E" and i + 4 <= len(q):
+            ends[int(q[i + 1])] = q[i + 2:i + 4]
+            i += 4
+        else:
+            break
+    out = []
+    for n, (t, eng, cwd, cmd) in starts.items():
+        if eng != name or ("S", n) not in marks:
+            continue
+        b = marks[("S", n)][1]
+        e = marks[("E", n)][0] if ("E", n) in marks else len(raw)
+        body = render(raw[b:e])
+        t = float(t.replace(",", "."))
+        end = []
+        if n in ends:
+            took, rc = int(float(ends[n][0].replace(",", ".")) - t), ends[n][1]
+            if rc != "0": end.append("exit code " + rc)
+            if took >= 2: end.append(f"took {datetime.timedelta(seconds=took)}")
+        else:
+            end.append("no end recorded: still running, or the terminal was closed")
+        when = datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
+        out.append((t, f"[{when}] {short(cwd)} $ {cmd.strip()}\n" + (body + "\n" if body else "") + (f"({', '.join(end)})\n" if end else "")))
+    return out
+
+
+def cmd_transcript(args):
+    if len(args) > 1:
+        die("use: engage transcript [name]")
+    name = args[0] if args else need()
+    if name not in names():
+        die(f"there's no engagement called {name!r}")
+    logs, items, bad = folder(name) + "/logs", [], 0
+    for f in sorted(os.listdir(logs)) if os.path.isdir(logs) else []:
+        if f.endswith(".raw"):
+            try:
+                items += session(f"{logs}/{f}", name)
+            except (OSError, ValueError):
+                bad += 1
+    if bad:
+        print(f"engage: {bad} recording(s) couldn't be read and were left out", file=sys.stderr)
+    if not items:
+        die("nothing recorded yet. Turn it on with: engage log on")
+    items.sort(key=lambda x: x[0])
+    out = folder(name) + "/transcript.txt"
+    zone = datetime.datetime.now().astimezone().strftime("%Z, UTC%z")
+    write(out, f"{name}: {len(items)} commands. Times are {zone}.\n"
+               "May contain passwords and hashes: check it before you share it.\n\n" + "\n".join(t for _, t in items))
+    print(f"{len(items)} commands written to {short(out)}")
+    print("It may contain passwords and hashes: check it before you share it.")
+
+
+def main():
+    args = sys.argv[1:]
+    if not STATE:
+        die("run it from a shell set up by RedForge")
+    os.umask(0o077)
+    if not args: cmd_show()
+    elif args[0] in ("help", "-h", "--help"): print(USAGE)
+    elif args[0] == "names": print("\n".join(names()))
+    elif args[0].startswith("-"): cmd_change(args)
+    elif args[0] == "off" and len(args) == 1: cmd_off()
+    elif args[0] == "log": cmd_log(args[1:])
+    elif args[0] == "transcript": cmd_transcript(args[1:])
+    elif args[0] == "target": cmd_target(args[1:])
+    elif args[0] == "list" and len(args) == 1: cmd_show()
+    elif args[0] in RESERVED: die(f"{args[0]!r} can't be used like that\n{USAGE}")
+    else: cmd_switch(args[0], args[1:])
+
+
+try:
+    main()
+except OSError as e:
+    die(f"{e.strerror}: {e.filename}")
+PYEOF
+}
+
+# Written so zsh and bash both understand it. $1 = zsh|bash
+shell_engage_code() {
+  cat <<'EOF'
+# engagements: folder, target, domain and optional recording for one client at a time ('engage help')
+RF_ENG_PY="${XDG_CONFIG_HOME:-$HOME/.config}/redforge/engage.py"
+RF_ENG_FILE="${RF_TFILE%target}engage" RF_ENG_LOG=''
+rf_engage_sync() {   # RF_ENG, RF_ENG_DOMAIN = what this shell took from the shared file last
+  local n='' d='' o='' l='' re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  if [[ -f $RF_ENG_FILE && -r $RF_ENG_FILE ]]; then { IFS= read -r n; IFS= read -r d; IFS= read -r o; IFS= read -r l; } < "$RF_ENG_FILE"; fi
+  [[ "$n|$d|$o|$l" == "${RF_ENG_SEEN-x}" ]] && return 0   # nothing new (and your last =~ match stays intact)
+  RF_ENG_SEEN="$n|$d|$o|$l"
+  if [[ ! $n =~ $re || $d != /* ]]; then
+    RF_ENG_LOG=''
+    [[ -n ${RF_ENG:-} ]] && unset ENGAGEMENT ENGDIR RF_ENG
+    o=''
+  else
+    RF_ENG_LOG="$l"; export ENGAGEMENT="$n" ENGDIR="$d" RF_ENG="$n"
+    [[ $o =~ $re ]] || o=''
+  fi
+  if [[ -n $o ]]; then [[ $o == "${RF_ENG_DOMAIN:-}" ]] || export DOMAIN="$o" RF_ENG_DOMAIN="$o"
+  elif [[ -n ${RF_ENG_DOMAIN:-} ]]; then
+    [[ ${DOMAIN:-} == "$RF_ENG_DOMAIN" ]] && unset DOMAIN
+    unset RF_ENG_DOMAIN
+  fi
+  return 0
+}
+rf_engage_target() { [[ -z ${ENGAGEMENT:-} ]] || RF_TFILE="$RF_TFILE" python3 -I "$RF_ENG_PY" target "$1"; }
+engage() {
+  if [[ $UID -eq 0 && -n ${SUDO_UID:-} ]]; then
+    echo "engage: run it as your own user; this root shell follows along (now: ${ENGAGEMENT:-none})" >&2; return 1
+  fi
+  RF_TFILE="$RF_TFILE" python3 -I "$RF_ENG_PY" "$@" || return
+  case "${1:-}" in ''|list|help|-h|--help|transcript) return 0 ;; log) ;; *) unset RF_TARGET_HERE ;; esac
+  rf_engage_sync; rf_target_sync
+  [[ -n ${ENGAGEMENT:-} && ${1:-} == "$ENGAGEMENT" ]] && cd -- "$ENGDIR"
+  rf_rec_start
+}
+
+# Recording: the terminal runs inside 'script', and an invisible mark before and after each command
+# lets 'engage transcript' tell commands and output apart.
+rf_rec_inside() { [[ ${RF_REC_IN:-} == "${TMUX_PANE:-tty}" ]]; }
+rf_rec_wanted() { [[ -n ${ENGAGEMENT:-} && $RF_ENG_LOG == yes ]]; }
+rf_rec_start() {   # comes back only if recording ends while the terminal stays open
+  local f d rc id
+  rf_rec_inside && return 0
+  [[ -t 0 && -t 1 && $TERM != dumb && -z ${ZSH_EXECUTION_STRING-}${BASH_EXECUTION_STRING-} ]] || return 0
+  [[ $UID -eq 0 && -n ${SUDO_UID:-} ]] && return 0
+  while rf_rec_wanted; do
+    id="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    f="$ENGDIR/logs/$(date +%Y-%m-%d_%H%M%S)_$$_${id:0:4}"
+    if ! command -v script >/dev/null 2>&1 || ! ( umask 077; mkdir -p "$ENGDIR/logs" && : > "$f.raw" && printf '%s\0' RF1 "$id" "$RF_SHELL" > "$f.cmds" ) 2>/dev/null; then
+      echo "This terminal is NOT being recorded: can't write to $ENGDIR/logs, or 'script' is missing." >&2; return 1
+    fi
+    echo "● Recording this terminal for $ENGAGEMENT (stop: engage log off)"
+    RF_REC_IN="${TMUX_PANE:-tty}" RF_REC_NEW="$ENGAGEMENT" RF_REC_FILE="$f" RF_REC_ID="$id" script -qefc "exec $RF_SHELL" "$f.raw"; rc=$?
+    if [[ -f $f.back ]]; then
+      IFS= read -r d < "$f.back"; rm -f "$f.back"
+      [[ -d $d ]] && cd -- "$d"
+      rf_engage_sync; rf_target_sync
+      echo "○ Recording stopped in this terminal."
+    elif [[ ! -s $f.raw ]]; then
+      rm -f "$f.raw" "$f.cmds"; echo "This terminal is NOT being recorded: 'script' couldn't start." >&2; return 1
+    else [[ -z $(jobs -r; jobs -s) ]] && exit "$rc"; return 0; fi
+  done
+}
+if [[ -n ${RF_REC_NEW:-} ]]; then RF_REC_ENG="$RF_REC_NEW" RF_REC_ON=1; unset RF_REC_NEW; fi   # not inherited by shells started from this one
+: "${RF_REC_N:=0}" "${RF_REC_TOLD:=}"
+rf_rec_begin() {   # <command as typed>
+  printf '%s\0' S "$RF_REC_N" "$EPOCHREALTIME" "${ENGAGEMENT:-}" "$PWD" "$1" >> "$RF_REC_FILE.cmds"
+  printf '\e]7757;%s;S;%s\a' "$RF_REC_ID" "$RF_REC_N"
+}
+rf_rec_end() {   # <exit code>
+  [[ $RF_REC_N != "${RF_REC_DONE:-0}" ]] || return 0
+  RF_REC_DONE=$RF_REC_N
+  printf '\e]7757;%s;E;%s\a' "$RF_REC_ID" "$RF_REC_N"
+  printf '%s\0' E "$RF_REC_N" "$EPOCHREALTIME" "$1" >> "$RF_REC_FILE.cmds"
+}
+rf_rec_check() {   # before each prompt: is this terminal still recorded for the right client?
+  if [[ -z ${RF_REC_ON:-} ]]; then
+    if rf_rec_wanted && ! rf_rec_inside && [[ $RF_REC_TOLD != "$ENGAGEMENT" && -z ${SUDO_UID:-} ]]; then
+      RF_REC_TOLD="$ENGAGEMENT"; echo "Recording is on for $ENGAGEMENT, but not in this terminal. To include it: engage log on"
+    fi
+    return 0
+  fi
+  rf_rec_wanted && [[ $ENGAGEMENT == "$RF_REC_ENG" ]] && { RF_REC_TOLD=''; return 0; }
+  if [[ -n $(jobs -r; jobs -s) ]]; then
+    [[ -n $RF_REC_TOLD ]] || echo "Still recording for $RF_REC_ENG here: it stops when this terminal's background jobs are done."
+    RF_REC_TOLD=1; return 0
+  fi
+  printf '%s\n' "$PWD" > "$RF_REC_FILE.back"; exit 0 2>/dev/null
+}
+EOF
+  if [ "$1" = zsh ]; then cat <<'EOF'
+RF_SHELL=zsh
+rf_eng_precmd() { local rc=$?; [[ -n ${RF_REC_ON:-} ]] && rf_rec_end "$rc"; rf_engage_sync; rf_rec_check; }
+rf_eng_preexec() { [[ -n ${RF_REC_ON:-} ]] || return 0; (( ++RF_REC_N )); rf_rec_begin "${1:-$3}"; }
+add-zsh-hook precmd rf_eng_precmd
+add-zsh-hook preexec rf_eng_preexec
+_rf_engage() { local -a n; n=(${(f)"$(RF_TFILE="$RF_TFILE" python3 -I "$RF_ENG_PY" names)"} log transcript off help); compadd -a n; }
+(( $+functions[compdef] )) && compdef _rf_engage engage
+EOF
+  else cat <<'EOF'
+RF_SHELL=bash
+_rf_engage() { local IFS=$'\n'; COMPREPLY=($(compgen -W "$(RF_TFILE="$RF_TFILE" python3 -I "$RF_ENG_PY" names)"$'\nlog\ntranscript\noff\nhelp' -- "${COMP_WORDS[COMP_CWORD]}")); }
+complete -F _rf_engage engage
+EOF
+  fi
+}
+# Last lines of the block: a recorded terminal starts here, once everything else is defined
+shell_engage_tail() {
+  echo 'rf_engage_sync'
+  [ "$1" = bash ] && cat <<'EOF'
+[[ -z ${RF_REC_ON:-} || $PS0 == *rf_rec_begin* ]] || PS0+='${RF_REC_N:$((RF_REC_N+=1,0)):0}$(rf_rec_begin "$(rf_hist_last)")'   # after the Enter time
+EOF
+  echo 'rf_rec_start'
+}
+
+# ── safehist ──
+# Extended regexes that work in zsh, bash and .NET alike (so no [[:space:]], no lookahead).
+# A value that is a $VARIABLE or empty isn't a secret; a .txt/.lst file isn't either.
+shell_secret_res() {
+  local v="(\"[^\"\$]|'[^']|[^] \"'\$<|;&-])" b='(^|[ /|;&(])' s=' +'
+  local tools='(nxc|netexec|crackmapexec|cme|evil-winrm|hydra|medusa|ncrack|certipy|certipy-ad|bloody[aA][dD]|bloodhound-python|bloodhound-ce-python|smbmap|coercer|ldapdomaindump|lsassy|donpapi|dploot|enum4linux-ng|enum4linux|adidnsdump|windapsearch|pywhisker|targetedKerberoast|gMSADumper|dfscoerce|petitpotam|PetitPotam|pygpoabuse|mssqlclient|smtp-user-enum|snmpwalk)(\.py|\.rb)?'
+  local imp='(impacket-[A-Za-z0-9-]+|(GetUserSPNs|GetNPUsers|GetADUsers|GetADComputers|GetLAPSPassword|getTGT|getST|ticketer|addcomputer|rbcd|dacledit|owneredit|findDelegation|lookupsid|secretsdump|psexec|smbexec|wmiexec|atexec|dcomexec|smbclient|mssqlclient|changepasswd|reg|services|samrdump|rpcdump|net|describeTicket)\.py)'
+  printf '%s\n' \
+    "${b}${tools} (.* )?-p${s}${v}" \
+    "(^| )(-u|-user|--user|--username) +[^ ]+ (.* )?-p +(\"[^\"\$0-9]|'[^'0-9]|[^] \"'\$<|;&0-9-])" \
+    "${b}sshpass (.* )?-p ?${v}" \
+    "${b}(mysql|mariadb|mysqldump|mysqladmin) (.* )?-p${v}" \
+    "(^| )--?(password|passwd|pass|passphrase|new-?pass|new-?password|old-?pass|pw|api-?key|api-?token|access-?token|auth-?token|token|secret|client-secret|secret-key)[ =]+${v}" \
+    "(^| )(-H|-hashes|--hash|--hashes|-aesKey|--aesKey|-aes|--?nthash|--?nt-hash|--?rc4|--?aes128|--?aes256|-pth|--?pth)[ =]*[\"']?[^ \"']*[0-9a-fA-F]{32}" \
+    "[0-9a-fA-F]{32}:[0-9a-fA-F]{32}" \
+    "(^|[ \"'/])[^ :/@\"']+:([^] :/@\$\"'<{0-9][^ ]*|[0-9]+([^ 0-9/@][^ ]*)?)@[A-Za-z0-9]" \
+    "${b}${imp} (.* )?[\"']?[^ :/\"']+/[^ :/@\"']+:[^] :/@\$\"'<]" \
+    "(^| )(-U|--user|--username)[ =]?[\"']?[^ %\"']+%[^ \$\"']" \
+    "${b}curl (.* )?(-u|--user|--proxy-user)[ =]?[\"']?[^ :\"'\$]+:[^ \$\"']" \
+    "[Aa]uthorization: *([Bb]asic|[Bb]earer|[Tt]oken) +[^ \$\"'<]" \
+    "([Xx]-[Aa][Pp][Ii]-[Kk][Ee][Yy]|PRIVATE-TOKEN|X-Auth-Token): *[^ \$\"'<]" \
+    " /(p|pth|password|gp):${v}" \
+    "(^|[ ;&])[A-Za-z0-9_]*(PASS|PASSWD|PASSWORD|pass|passwd|password|SECRET|secret|TOKEN|token|API_?KEY|api_?key|ACCESS_KEY|NTHASH|nthash)[A-Za-z0-9_]*=${v}" \
+    "(echo|printf) .*\\| *(sudo +(-[A-Za-z]+ +)*-S|(sudo +)?(chpasswd|passwd|kinit))"
+}
+# Harmless parts, cut out before the rules above look: mysql's bare -p, password lists, image digests
+RF_SECRET_NOT='(mysql|mariadb)[a-z]* (.* )?-p( |$)|( -p|--?pass(word|wd)?)[ =]+["'"'"']?[^ ]+\.(txt|lst|list|dic|dict)["'"'"']?( |$)|@sha256:'
+shell_safehist_code() {  # zsh|bash
+  local re q="'\\''"
+  echo "# commands with a password, hash or token typed into them stay out of the history file"
+  echo "RF_SECRET=("
+  while IFS= read -r re; do printf "  '%s'\n" "${re//\'/$q}"; done < <(shell_secret_res)
+  echo ")"
+  printf "RF_SECRET_NOT='%s'\n" "${RF_SECRET_NOT//\'/$q}"
+  cat <<'EOF'
+rf_secret() {
+  local re m s="${1%$'\n'}"
+  while [[ $s =~ $RF_SECRET_NOT ]]; do
+    m="${BASH_REMATCH[0]:-$MATCH}"; re="$s"; s=${s/"$m"/ }
+    [[ $s == "$re" ]] && break
+  done
+  for re in "${RF_SECRET[@]}"; do [[ $s =~ $re ]] && return 0; done
+  return 1
+}
+EOF
+  if [ "$1" = zsh ]; then cat <<'EOF'
+# 2 = keep it for this terminal's Up key, don't write it to the file
+rf_hist_guard() {
+  local MATCH MBEGIN MEND; local -a match mbegin mend
+  rf_secret "$1" || return 0
+  [[ -n ${RF_HIST_TOLD:-} ]] || { typeset -g RF_HIST_TOLD=1; print -P -- "%F{8}(looks like it has a password, hash or token in it: not saved to your history file)%f"; }
+  return 2
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook zshaddhistory rf_hist_guard
+EOF
+  fi
+}
+# bash decides what to save before we can look, so the entry is taken out again before 'history -a'
+shell_hist_bash_code() {
+  local safe=false; [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]] && safe=true
+  cat <<'EOF'
+rf_hist_last() { local h; h="$(HISTTIMEFORMAT='' history 1)"; [[ $h =~ ^\ *[0-9]+\*?\ \ (.*)$ ]] && printf '%s' "${BASH_REMATCH[1]}"; }
+rf_hist_tidy() {
+  local n l; read -r n l <<<"$(HISTTIMEFORMAT='' history 1)"; n="${n%\*}"
+  [[ -n $n ]] || { RF_HIST_N=0; return 0; }   # empty history
+  [[ $n != "${RF_HIST_N:-}" ]] || return 0
+  l="$(rf_hist_last)"
+EOF
+  [ "$safe" = true ] && cat <<'EOF'
+  if [[ -n ${RF_HIST_N+x} ]] && ( rf_secret "$l" ); then
+    history -d "$n"
+    [[ -n ${RF_HIST_TOLD:-} ]] || { RF_HIST_TOLD=1; printf '\e[90m(that looked like it had a password, hash or token in it: not saved to your history)\e[0m\n'; }
+    return 0
+  fi
+EOF
+  cat <<'EOF'
+  # recorded terminals log every command, so bash's own "ignore spaces and repeats" is done here
+  if [[ -n ${RF_REC_ON:-} && -n ${RF_HIST_N+x} ]] && [[ $l == ' '* || $l == "${RF_HIST_L:-}" ]]; then history -d "$n"; return 0; fi
+  RF_HIST_N="$n" RF_HIST_L="$l"
+}
+[[ -n ${RF_REC_ON:-} ]] && HISTCONTROL=''
+EOF
+  if shell_engage_on; then echo 'rf_eng_prompt() { local rc=$?; [[ -n ${RF_REC_ON:-} ]] && rf_rec_end "$rc"; rf_hist_tidy; rf_engage_sync; rf_rec_check; return "$rc"; }'
+  else echo 'rf_eng_prompt() { local rc=$?; rf_hist_tidy; return "$rc"; }'; fi
+  echo '[[ " ${PROMPT_COMMAND[*]-} " == *" rf_eng_prompt "* ]] || PROMPT_COMMAND+=(rf_eng_prompt)'
+}
+
+# ── PowerShell ──
+shell_engage_pwsh_code() { cat <<'EOF'
+# engagements ('engage help'). Recording starts in zsh or Bash; PowerShell opened from there is included.
+$global:RF_EngPy = "$(if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { "$HOME/.config" })/redforge/engage.py"
+$global:RF_EngOn = $true
+$global:RF_EngFile = $RF_TFile -replace 'target$', 'engage'
+function global:rf_engage_sync {
+  $n = $d = $o = ''
+  try { $n, $d, $o, $null = [IO.File]::ReadAllLines($global:RF_EngFile) } catch { }
+  $re = '^[A-Za-z0-9][A-Za-z0-9._-]*\z'
+  if ("$n" -notmatch $re -or -not "$d".StartsWith('/')) {
+    if ($env:RF_ENG) { Remove-Item Env:ENGAGEMENT, Env:ENGDIR, Env:RF_ENG -ErrorAction Ignore }
+    $o = ''
+  } else { $env:ENGAGEMENT = $n; $env:ENGDIR = $d; $env:RF_ENG = $n; if ("$o" -notmatch $re) { $o = '' } }
+  if ($o) { if ($o -cne $env:RF_ENG_DOMAIN) { $env:DOMAIN = $o; $env:RF_ENG_DOMAIN = $o } }
+  elseif ($env:RF_ENG_DOMAIN) {
+    if ($env:DOMAIN -ceq $env:RF_ENG_DOMAIN) { Remove-Item Env:DOMAIN -ErrorAction Ignore }
+    Remove-Item Env:RF_ENG_DOMAIN -ErrorAction Ignore
+  }
+  $global:ENGAGEMENT = $env:ENGAGEMENT; $global:ENGDIR = $env:ENGDIR; $global:DOMAIN = $env:DOMAIN
+}
+function global:rf_engage_py { $env:RF_TFILE = $global:RF_TFile; try { & python3 -I $global:RF_EngPy @args } finally { Remove-Item Env:RF_TFILE -ErrorAction Ignore } }
+function global:rf_engage_target([string]$t) { if ($env:ENGAGEMENT) { rf_engage_py target $t } }
+function global:engage {
+  if ((& id -u) -eq 0 -and $env:SUDO_UID) { Write-Error "engage: run it as your own user"; return }
+  rf_engage_py @args
+  if ($LASTEXITCODE -or -not $args -or $args[0] -in 'list', 'help', '-h', '--help', 'transcript') { return }
+  if ($args[0] -ne 'log') { $global:RF_THere = $false }
+  rf_engage_sync; rf_target_sync
+  if ($env:ENGAGEMENT -and $args[0] -ceq $env:ENGAGEMENT) { Set-Location -LiteralPath $env:ENGDIR }
+}
+rf_engage_sync
+EOF
+}
+shell_safehist_pwsh_code() {
+  local re
+  echo "# commands with a password, hash or token typed into them stay out of the history file"
+  echo '$global:RF_Secret = @('
+  while IFS= read -r re; do printf "  '%s'\n" "${re//\'/\'\'}"; done < <(shell_secret_res)
+  echo ')'
+  printf "\$global:RF_SecretNot = '%s'\n" "${RF_SECRET_NOT//\'/\'\'}"
+  cat <<'EOF'
+function global:rf_secret([string]$s) {
+  $s = $s -creplace $global:RF_SecretNot, ' '
+  foreach ($re in $global:RF_Secret) { if ($s -cmatch $re) { return $true } }
+  $false
+}
+if (Get-Module PSReadLine) {
+  Set-PSReadLineOption -AddToHistoryHandler {
+    param([string]$line)
+    if (rf_secret $line) { return [Microsoft.PowerShell.AddToHistoryOption]::MemoryOnly }
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetDefaultAddToHistoryOption($line)
+  }
+}
+EOF
+}
 # ═════════════════════════════════════════════════════════════════
 # MENU / DISPATCH
 # ═════════════════════════════════════════════════════════════════
@@ -3763,8 +5170,13 @@ ${CYAN}SHELL${NC}
                               Same without the picker. Styles: classic exegol hud minimal powerline starship
                               Themes: kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night
                               Starship: --theme <theme> (RedForge colors) or --preset tokyo-night|gruvbox-rainbow|...
-                              Extras: helpers zoxide eza atuin (or none)
+                              Extras: helpers zoxide eza atuin engage safehist (or none)
+                              engage: 'engage <client>' sets folder, target and domain, and can record terminals
+                              safehist: commands with passwords, hashes or tokens stay out of the history file
+                              --also bash,tmux,pwsh: the same look there too (or none)
+                              --root: the same look for root's shell (sudo -s), with a red user
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
+  shell remove                Take RedForge's prompt, history settings and extras out; keep the rest of ~/.zshrc
 
 ${CYAN}SYSTEM & VM SETUP${NC}
   newvm                       First-run: fix-missing + personal toolset + guest tools (+ optional root login)
@@ -7337,6 +8749,7 @@ cmd_import() {  # <file> [--install]
     if [[ "$a" =~ ^[Nn]$ ]]; then note "Set up the shell later with: ./${APP_CMD} shell"
     else
       local sf=(--style "$PROMPT_STYLE" --theme "$PROMPT_THEME" --extras "${SHELL_EXTRAS_ON:-none}")
+      [ "$SHELL_ALSO_SET" = true ] && sf+=(--also "${SHELL_ALSO:-none}")
       [ "$PROMPT_STYLE" = starship ] && sf+=(--preset "$STARSHIP_PRESET")
       cmd_shell "${sf[@]// /,}"
     fi
@@ -8601,6 +10014,7 @@ main_menu_ui() {
     ui_item "Wallpaper + login background" wallpaper "Set an image (Sith-Darkside-Hacker ships with RedForge, or any of yours) as the desktop wallpaper and the login screen background. Restore puts the originals back." "" ""
     ui_item "Preview all styles and themes" styles "Every prompt style, every color theme and the Starship presets, each with a typed command in its colors. Changes nothing — then pick one with 'Shell'." "" ""
     ui_item "Restore ~/.zshrc" restore "Roll ~/.zshrc back to a backup taken before 'shell' or a PATH-block change." "" ""
+    ui_item "Remove the shell setup" unshell "Takes RedForge's prompt, history settings and extras out of ~/.zshrc, and its part in Bash, tmux and PowerShell (backups first). Your own lines stay." "" ""
     ui_item "Doctor (environment check)" doctor "Distro, platform, containers, toolchains, Impacket and key dependencies." "" ""
     ui_item "Move my setup (export / import)" move "Save your custom tools, toolset, shell settings and installed-tools list in one file, or load that file here." "" ""
     ui_item "Update RedForge itself" selfup "Gets the current version from GitHub: shows what changed, asks, and keeps a backup." "v${VERSION}" "$DIM"
@@ -8641,6 +10055,7 @@ main_menu_ui() {
       terminal)  term_menu_ui ;;
       wallpaper) wallpaper_menu_ui ;;
       restore)   cmd_shell_restore; pauseenter ;;
+      unshell)   cmd_shell_remove; pauseenter ;;
       doctor)    cmd_doctor; pauseenter ;;
       help)      cmd_help; pauseenter ;;
       quit)      echo "Bye."; exit 0 ;;
@@ -9406,10 +10821,12 @@ case "${1:-}" in
   shell)
     case "${2:-}" in
       restore) cmd_shell_restore ;;
+      remove) cmd_shell_remove ;;
+      __root) shift 2; cmd_shell_root "$@" ;;
       styles|themes|preview) banner; cmd_shell_styles ;;
       ""|--*) shift; cmd_shell "$@" ;;
       *)
-        error "Usage: ./${APP_CMD} shell [styles|restore] [--style <s>] [--theme <t>] [--preset <p>] [--extras <list>]"
+        error "Usage: ./${APP_CMD} shell [styles|restore|remove] [--style <s>] [--theme <t>] [--preset <p>] [--extras <list>] [--also <list>] [--root|--no-root]"
         exit 1
         ;;
     esac

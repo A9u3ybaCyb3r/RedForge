@@ -55,8 +55,13 @@ ${CYAN}SHELL${NC}
                               Same without the picker. Styles: classic exegol hud minimal powerline starship
                               Themes: kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night
                               Starship: --theme <theme> (RedForge colors) or --preset tokyo-night|gruvbox-rainbow|...
-                              Extras: helpers zoxide eza atuin (or none)
+                              Extras: helpers zoxide eza atuin engage safehist (or none)
+                              engage: 'engage <client>' sets folder, target and domain, and can record terminals
+                              safehist: commands with passwords, hashes or tokens stay out of the history file
+                              --also bash,tmux,pwsh: the same look there too (or none)
+                              --root: the same look for root's shell (sudo -s), with a red user
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
+  shell remove                Take RedForge's prompt, history settings and extras out; keep the rest of ~/.zshrc
 
 ${CYAN}SYSTEM & VM SETUP${NC}
   newvm                       First-run: fix-missing + personal toolset + guest tools (+ optional root login)

@@ -94,6 +94,7 @@ cmd_import() {  # <file> [--install]
     if [[ "$a" =~ ^[Nn]$ ]]; then note "Set up the shell later with: ./${APP_CMD} shell"
     else
       local sf=(--style "$PROMPT_STYLE" --theme "$PROMPT_THEME" --extras "${SHELL_EXTRAS_ON:-none}")
+      [ "$SHELL_ALSO_SET" = true ] && sf+=(--also "${SHELL_ALSO:-none}")
       [ "$PROMPT_STYLE" = starship ] && sf+=(--preset "$STARSHIP_PRESET")
       cmd_shell "${sf[@]// /,}"
     fi

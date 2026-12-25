@@ -481,13 +481,36 @@ network_tests() {
   OUT="$(bash ci/pins-verify.sh 2>&1)"; [ $? -eq 0 ] && ok "pins-verify: $OUT" || nok "pins-verify" "$OUT"
 }
 
+shell_tests() {
+  section "shell setup in real interactive zsh sessions"
+  local l p
+  for p in zsh fzf python3; do command -v "$p" >/dev/null 2>&1 || { skip "$p not installed"; return; }; done
+  dpkg -s zsh-autosuggestions zsh-syntax-highlighting >/dev/null 2>&1 || { skip "zsh plugins not installed"; return; }
+  # three independent files, each with its own throw-away homes: run together, report in order
+  local d f; d="$(mktemp -d)"
+  for f in shell-live shell-more-live engage-live; do
+    [ "$f" = shell-live ] || command -v tmux >/dev/null 2>&1 || { echo "SKIP $f.py: tmux not installed" > "$d/$f"; continue; }
+    { python3 -B -I "ci/helpers/$f.py" "$RF" 2>&1 | grep . || echo "FAIL $f.py printed nothing"; } > "$d/$f" &
+    [ -z "${RF_SHELL_SEQ:-}" ] || wait
+  done
+  wait
+  for f in shell-live shell-more-live engage-live; do
+    case "$f" in shell-more-live) section "the same look in Bash, tmux and PowerShell" ;; engage-live) section "engagements, recording and safe history" ;; esac
+    # a crash prints a traceback, not PASS/FAIL lines: that's a failure too
+    while read -r l; do case "$l" in PASS*) ok "${l#PASS }" ;; FAIL*) nok "${l#FAIL }" ;; SKIP*) skip "${l#SKIP }" ;; *Error*) nok "$f.py crashed" "$l" ;; esac
+    done < "$d/$f"
+  done
+  rm -rf "$d"
+}
+
 case "$GROUP" in
+  shell)   shell_tests ;;
   static)  static_tests ;;
   cli)     cli_tests ;;
   ui)      ui_tests ;;
   network) network_tests ;;
-  all)     static_tests; cli_tests; ui_tests; [ -n "${RF_TEST_NETWORK:-}" ] && network_tests ;;
-  *) echo "usage: $0 [static|cli|ui|network|all]"; exit 2 ;;
+  all)     static_tests; cli_tests; ui_tests; shell_tests; [ -n "${RF_TEST_NETWORK:-}" ] && network_tests ;;
+  *) echo "usage: $0 [static|cli|ui|shell|network|all]"; exit 2 ;;
 esac
 
 echo; echo "────────────────────────────────────────"

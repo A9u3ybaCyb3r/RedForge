@@ -38,7 +38,7 @@ declare -A PROMPT_STYLE_LABEL=(
 )
 declare -A PROMPT_STYLE_DESC=(
   [classic]="What you have today: ┌──(user💀host)-[path] / └─\$ with the Python venv shown live in the frame. Plain zsh."
-  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command line in your scrollback and logs carries a timestamp — handy for matching actions to client logs in a report."
+  [exegol]="Exegol's layout: [date time (zone)] host path #. Every command in your scrollback and logs carries the time you pressed Enter — handy for matching actions to client logs in a report."
   [hud]="Built for engagements: clock, your tun0 VPN IP (HTB/OSCP/client VPN), the current target (settarget 10.10.10.5), venv, and the last exit code when it failed."
   [minimal]="Short and quiet: path and ❯ on the left; failed exit code and clock on the right. Leaves the whole line for long commands."
   [powerline]="Solid colored segments with arrow separators: user💀host, path, venv, and a red ✘ segment when a command fails. The arrows need the Powerline glyphs — RedForge installs fonts-powerline for them."
@@ -74,32 +74,38 @@ declare -A PROMPT_THEME_DESC=(
 )
 # "redforge" = a Starship config generated from the RedForge theme you pick; the rest are Starship's own presets
 STARSHIP_PRESETS=(redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font)
-SHELL_EXTRAS=(helpers zoxide eza atuin)
+SHELL_EXTRAS=(helpers zoxide eza atuin engage safehist)
 declare -A SHELL_EXTRA_LABEL=(
   [helpers]="Pentest helpers — myip, tunip, settarget, serve, listen"
   [zoxide]="zoxide — 'z proj' jumps to folders you use often"
   [eza]="eza + bat — ls with colors/icons/git status, bat for syntax-highlighted files"
   [atuin]="atuin — searchable history with time, folder and exit code (local only)"
+  [engage]="Engagements — 'engage acme' sets folder, target and domain everywhere"
+  [safehist]="Safe history — commands with passwords or hashes aren't saved"
 )
 declare -A SHELL_EXTRA_DESC=(
-  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
+  [helpers]="myip: every IPv4 per interface · tunip: your VPN IP · settarget/unsettarget: \$TARGET in every open terminal (shown in the HUD prompt) · serve [port]: web server here · listen [port]: rlwrap nc listener."
   [zoxide]="Learns the folders you cd into; 'z eng' jumps to ~/engagements/acme. Plain cd is untouched."
   [eza]="ls/ll/la/lt become eza (folders first, git status, tree view); bat (batcat on Debian) for reading files with highlighting. cat is not replaced."
   [atuin]="Replaces Ctrl+R with a full-screen search over a SQLite history that records when, where and with what exit code each command ran. Sync is off unless you register. Up-arrow keeps its normal behaviour."
+  [engage]="One command per client: goes to ~/engagements/acme and sets \$TARGET and \$DOMAIN in every open terminal. 'engage log on' also records terminals, so 'engage transcript' can give you every command and its output with times. Recording is off until you turn it on."
+  [safehist]="Things like -p 'Winter2024!', -H <hash>, user:pass@host or TOKEN=… stay out of the history file. In zsh the Up key still brings them back until you close the terminal. -p \"\$PASS\" and nmap -p 80 are saved as usual."
 )
-declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin")
-PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+declare -A SHELL_EXTRA_PKGS=([helpers]="rlwrap netcat-openbsd" [zoxide]="zoxide" [eza]="eza bat" [atuin]="atuin" [engage]="python3" [safehist]="")
+PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"; SHELL_ROOT=""; SHELL_ALSO=""; SHELL_ALSO_SET=false
 
 shell_conf_load() {
-  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"
+  PROMPT_STYLE="classic"; PROMPT_THEME="kali-red"; STARSHIP_PRESET="redforge"; SHELL_EXTRAS_ON="helpers"; SHELL_ROOT=""; SHELL_ALSO=""; SHELL_ALSO_SET=false
   [ -r "$SHELL_CONF" ] || return 0
-  local k v
+  local k v e
   while IFS='=' read -r k v; do
     v="${v%\"}"; v="${v#\"}"
     case "$k" in
       STYLE)    [[ " ${PROMPT_STYLES[*]} " == *" $v "* ]] && PROMPT_STYLE="$v" ;;
       THEME)    [ -n "${PROMPT_THEME_COLORS[$v]:-}" ] && PROMPT_THEME="$v" ;;
       STARSHIP) [[ " ${STARSHIP_PRESETS[*]} " == *" $v "* ]] && STARSHIP_PRESET="$v" ;;
+      ALSO)     SHELL_ALSO_SET=true; SHELL_ALSO="$(for e in $v; do [ -n "${SHELL_ALSO_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_ALSO="${SHELL_ALSO% }" ;;
+      ROOT)     case "$v" in yes|no) SHELL_ROOT="$v" ;; esac ;;
       EXTRAS)   SHELL_EXTRAS_ON="$(for e in $v; do [ -n "${SHELL_EXTRA_LABEL[$e]:-}" ] && printf '%s ' "$e"; done)"; SHELL_EXTRAS_ON="${SHELL_EXTRAS_ON% }" ;;
     esac
   done < "$SHELL_CONF"
@@ -107,7 +113,8 @@ shell_conf_load() {
 shell_conf_save() {
   [ "$DRY_RUN" = true ] && return 0
   mkdir -p "${SHELL_CONF%/*}"
-  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" > "$SHELL_CONF"
+  printf 'STYLE="%s"\nTHEME="%s"\nSTARSHIP="%s"\nEXTRAS="%s"\nROOT="%s"\n' "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$SHELL_EXTRAS_ON" "$SHELL_ROOT" > "$SHELL_CONF"
+  [ "$SHELL_ALSO_SET" != true ] || printf 'ALSO="%s"\n' "$SHELL_ALSO" >> "$SHELL_CONF"
 }
 
 # Colors for what you TYPE (zsh-syntax-highlighting + the autosuggestion "shadow"), per theme.
@@ -189,10 +196,86 @@ prompt_hl_sample() {
   fi
 }
 
+# Clocks and durations. A prompt is drawn when the previous command ends, so its clock alone says
+# nothing about when you ran the next one: redraw it the moment Enter is pressed.
+shell_timing_code() { cat <<'EOF'
+# the time you pressed Enter (stamped on the prompt line), and how long commands of 2 s or more took
+zmodload zsh/zle zsh/datetime 2>/dev/null   # the hook below needs the line editor loaded
+autoload -Uz add-zsh-hook add-zle-hook-widget
+typeset -g RF_STAMP='' RF_DUR='' RF_T0=''
+rf_timer_start() { RF_T0=$EPOCHREALTIME; }
+rf_timer_stop() {
+  local -i s=0
+  [[ -n $RF_T0 ]] && s=$(( EPOCHREALTIME - RF_T0 ))
+  RF_T0='' RF_STAMP='' RF_DUR=''
+  if   (( s >= 3600 )); then RF_DUR="$(( s / 3600 ))h$(( s % 3600 / 60 ))m"
+  elif (( s >= 60 ));   then RF_DUR="$(( s / 60 ))m$(( s % 60 ))s"
+  elif (( s >= 2 ));    then RF_DUR="${s}s"; fi
+  return 0
+}
+rf_line_finish() {
+  [[ $CONTEXT == start && -n $BUFFER ]] || return 0
+  (( $+functions[rf_target_sync] )) && rf_target_sync
+  RF_STAMP=1; zle reset-prompt
+  return 0
+}
+add-zsh-hook preexec rf_timer_start
+add-zsh-hook precmd rf_timer_stop
+[[ -o interactive ]] && add-zle-hook-widget line-finish rf_line_finish
+EOF
+}
+
+# settarget/unsettarget, shared by every open terminal
+shell_target_code() { cat <<'EOF'
+# $TARGET is the same in every terminal: settarget writes it to a small file and each shell reads it
+# before running a command. It lives in /run, so it's gone after a reboot or logout — yesterday's
+# target never sneaks into today's command. 'settarget --here' keeps it to one terminal.
+RF_TFILE="/run/user/${SUDO_UID:-$UID}"
+if [[ -d $RF_TFILE ]]; then RF_TFILE+=/redforge-target; else RF_TFILE="$HOME/.cache/redforge-target"; fi
+rf_target_ok() { [[ $1 =~ '^[][A-Za-z0-9_.:/][][A-Za-z0-9_.:/%,-]*$' ]]; }
+rf_target_sync() {   # RF_TARGET_SHARED = the shared value this shell saw last
+  typeset -f rf_engage_sync >/dev/null && rf_engage_sync
+  [[ -n ${RF_TARGET_HERE:-} ]] && return 0
+  local t=''
+  [[ -f $RF_TFILE && -r $RF_TFILE ]] && t="$(<$RF_TFILE)"
+  [[ $t == "${RF_TARGET_SHARED:-}" ]] && return 0
+  if [[ -z $t ]]; then
+    [[ ${TARGET:-} == "$RF_TARGET_SHARED" ]] && unset TARGET
+    unset RF_TARGET_SHARED
+  elif rf_target_ok "$t"; then export TARGET="$t" RF_TARGET_SHARED="$t"; fi
+  return 0
+}
+settarget() {
+  local here=''
+  [[ ${1:-} == --here ]] && { here=1; shift; }
+  if [[ -z ${1:-} ]]; then rf_target_sync; print -r -- "TARGET=${TARGET:-(not set)}   usage: settarget [--here] <ip|host|range|url>"; return 0; fi
+  rf_target_ok "$1" || { print -ru2 -- "settarget: '$1' doesn't look like an IP, host name, range or URL"; return 1; }
+  if [[ -z $here && $UID -eq 0 && -n ${SUDO_UID:-} ]]; then here=1; print -r -- "(root shell: set here only — run settarget as your user to set it everywhere)"; fi
+  if [[ -n $here ]]; then typeset -g RF_TARGET_HERE=1; export TARGET="$1"; print -r -- "TARGET=$TARGET  (this terminal only)"; return 0; fi
+  mkdir -p "${RF_TFILE:h}" && ( umask 077; print -r -- "$1" > "$RF_TFILE.$$" ) && mv -f "$RF_TFILE.$$" "$RF_TFILE" || return 1
+  unset RF_TARGET_HERE; export TARGET="$1" RF_TARGET_SHARED="$1"
+  typeset -f rf_engage_target >/dev/null && rf_engage_target "$1"
+  print -r -- "TARGET=$TARGET  (all terminals, until you log out)"
+}
+unsettarget() {
+  if [[ -n ${RF_TARGET_HERE:-} ]]; then unset RF_TARGET_HERE TARGET RF_TARGET_SHARED; rf_target_sync
+  elif [[ $UID -eq 0 && -n ${SUDO_UID:-} ]]; then unset TARGET
+  else rm -f "$RF_TFILE"; unset TARGET RF_TARGET_SHARED; typeset -f rf_engage_target >/dev/null && rf_engage_target ""; fi
+  return 0
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd rf_target_sync
+add-zsh-hook preexec rf_target_sync
+rf_target_sync
+EOF
+}
+
 # prompt_code <style> <theme>  — the zsh code for one style in one theme
 prompt_code() {
   local style="$1" theme="$2" c
   read -r -a c <<<"${PROMPT_THEME_COLORS[$theme]:-${PROMPT_THEME_COLORS[kali-red]}}"
+  # root's own shell: same style, but frame and user in red, so you can't miss who you are
+  [ "${RF_ROOT_VARIANT:-false}" = true ] && { c[0]=196; c[1]=196; c[7]=196; c[8]=231; }
   cat <<EOF
 # style: $style · theme: $theme   (change with: ./$APP_CMD shell)
 # Debian/Parrot's default ~/.zshrc runs 'promptinit; prompt adam1', whose precmd hook would
@@ -212,27 +295,36 @@ rf_tunip() {
   print -rn -- "\$a"
 }
 EOF
+  shell_timing_code
   prompt_hl_code "$theme"
   case "$style" in
     classic) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "─%F{$RF_AC}%B$v%b%F{$RF_FR}─" || print -rn -- "──"; }
-PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]
+rf_seg_end() {
+  local s=""
+  [[ -n $RF_DUR ]]   && s+="-[%F{$RF_AC}took $RF_DUR%F{$RF_FR}]"
+  [[ -n $RF_STAMP ]] && s+="-[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]"
+  print -rn -- "$s"
+}
+PROMPT='%F{$RF_FR}┌$(rf_seg_venv)(%F{$RF_US}%B%n%b%F{$RF_SY}💀%F{$RF_HO}%B%m%b%F{$RF_FR})-[%F{$RF_PA}%~%F{$RF_FR}]$(rf_seg_end)
 %F{$RF_FR}└─%B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
 EOF
     ;;
     exegol) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}($v)%f "; }
-PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %F{$RF_HO}%B%m%b%f $(rf_seg_venv)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
+rf_seg_dur() { [[ -n $RF_DUR ]] && print -rn -- "%F{$RF_AC}took $RF_DUR%f "; }
+PROMPT='%F{$RF_AC}[%D{%b %d, %Y - %H:%M:%S (%Z)}]%f %(!.%F{$RF_ER}%Broot%b%f .)%F{$RF_HO}%B%m%b%f $(rf_seg_venv)$(rf_seg_dur)%F{$RF_PA}%~%f %B%(#.%F{$RF_ER}#.%F{$RF_FR}$)%b%f '
 EOF
     ;;
-    hud) cat <<'EOF'
-settarget()   { export TARGET="$1"; }
-unsettarget() { unset TARGET; }
+    hud) [[ " $SHELL_EXTRAS_ON " == *" helpers "* ]] || shell_target_code   # else it's in the extras block
+      cat <<'EOF'
 rf_seg_hud() {
   local s="" t v; t=$(rf_tunip); v=$(rf_venv)
   [[ -n $t ]] && s+="─[%F{$RF_US}vpn $t%F{$RF_FR}]"
-  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget $TARGET%b%F{$RF_FR}]"
+  [[ -n ${ENGAGEMENT:-} ]] && s+="─[%F{$RF_AC}%B${ENGAGEMENT//\%/%%}%b${RF_REC_ON:+ %F{$RF_ER\}●}%F{$RF_FR}]"
+  [[ -n ${TARGET:-} ]] && s+="─[%F{$RF_ER}%Btarget ${TARGET//\%/%%}%b%F{$RF_FR}]"
   [[ -n $v ]] && s+="─[%F{$RF_AC}$v%F{$RF_FR}]"
+  [[ -n $RF_DUR ]] && s+="─[%F{$RF_AC}took $RF_DUR%F{$RF_FR}]"
   print -rn -- "$s"
 }
 PROMPT='%F{$RF_FR}┌─[%F{$RF_AC}%D{%H:%M:%S}%F{$RF_FR}]$(rf_seg_hud)
@@ -241,8 +333,10 @@ EOF
     ;;
     minimal) cat <<'EOF'
 rf_seg_venv() { local v; v=$(rf_venv); [[ -n $v ]] && print -rn -- "%F{$RF_AC}$v%f "; }
-PROMPT='$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
-RPROMPT='%(?..%F{$RF_ER}✘ %? %f)%F{$RF_FR}%m %F{$RF_AC}%D{%H:%M}%f'
+rf_seg_dur()   { [[ -n $RF_DUR ]] && print -rn -- "%F{$RF_AC}took $RF_DUR%f "; }
+rf_seg_clock() { [[ -n $RF_STAMP ]] && print -rn -- '%D{%H:%M:%S}' || print -rn -- '%D{%H:%M}'; }
+PROMPT='%(!.%F{$RF_ER}%Broot%b%f .)$(rf_seg_venv)%F{$RF_PA}%B%~%b%f %(?.%F{$RF_US}.%F{$RF_ER})%(#.#.❯)%f '
+RPROMPT='%(?..%F{$RF_ER}✘ %? %f)$(rf_seg_dur)%F{$RF_FR}%m %F{$RF_AC}$(rf_seg_clock)%f'
 EOF
     ;;
     powerline) cat <<'EOF'
@@ -257,6 +351,8 @@ rf_powerline() {
   rf_pl "$RF_BBG" "$RF_PA" "%B%~%b"
   [[ -n $v ]] && rf_pl "$RF_AC" 16 "%B$v%b"
   (( rc )) && rf_pl "$RF_ER" 231 "%B✘ $rc%b"
+  [[ -n $RF_DUR ]]   && rf_pl "$RF_BBG" "$RF_AC" "took $RF_DUR"
+  [[ -n $RF_STAMP ]] && rf_pl "$RF_BBG" "$RF_PA" '%D{%H:%M:%S}'
   print -rn -- "$out%k%F{$prev}%f"
 }
 PROMPT='$(rf_powerline)
@@ -285,8 +381,8 @@ prompt_render() {
     code="$(prompt_code "$style" "$theme")"
     out="$(cd "$HOME" 2>/dev/null && TERM=xterm-256color RF_CODE="$code" RF_SCEN="$scen" RF_SAMPLE="$(prompt_hl_sample "$theme" "$scen")" zsh -f -c '
       emulate -L zsh; eval "$RF_CODE"
-      local rc=0 l r
-      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
+      local rc=0 l r; unset ENGAGEMENT RF_REC_ON
+      if [[ $RF_SCEN == busy ]]; then VIRTUAL_ENV=$HOME/.venv RF_FAKE_TUN=10.10.14.7 TARGET=10.129.2.5 RF_DUR=42s ENGAGEMENT=acme; mkdir -p /tmp/engagements/acme 2>/dev/null; cd /tmp/engagements/acme 2>/dev/null; rc=1; fi
       l=$( (exit $rc); print -P -- "$PROMPT"); r=$( (exit $rc); print -P -- "$RPROMPT")
       l+=$(print -nP -- "$RF_SAMPLE")
       [[ -n $RPROMPT ]] && l+="   ${r}"
@@ -439,45 +535,66 @@ ui_header_prompt_preview() {
   echo -e "  ${DIM}└─────────────────────────────────────────────────────────────────────${NC}"
 }
 
-shell_extras_code() {
-  local e
-  for e in $SHELL_EXTRAS_ON; do
-    case "$e" in
-      helpers) cat <<'EOF'
+# plain enough for both zsh and bash
+shell_helpers_code() { cat <<'EOF'
 # pentest helpers
 myip()  { ip -4 -o addr show | awk '$2 != "lo" {split($4, s, "/"); printf "%-10s %s\n", $2, s[1]}'; }
 tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
-settarget()   { export TARGET="$1"; echo "TARGET=$TARGET"; }
-unsettarget() { unset TARGET; }
 serve()  { local p="${1:-8000}"; echo "serving $PWD on http://$(tunip || hostname -I | awk '{print $1}'):$p/"; python3 -m http.server "$p"; }
 listen() { local p="${1:-4444}"; if command -v rlwrap >/dev/null; then rlwrap -cAr nc -lvnp "$p"; else nc -lvnp "$p"; fi; }
 EOF
-      ;;
-      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
-      eza) cat <<'EOF'
+}
+shell_eza_code() { cat <<'EOF'
 if command -v eza >/dev/null; then
   alias ls='eza --group-directories-first'
   alias ll='eza -l --group-directories-first --git --time-style=long-iso'
   alias la='eza -la --group-directories-first --git --time-style=long-iso'
   alias lt='eza --tree --level=2'
 fi
-(( $+commands[batcat] && ! $+commands[bat] )) && alias bat='batcat'   # Debian names it batcat
+command -v batcat >/dev/null && { command -v bat >/dev/null || alias bat='batcat'; }   # Debian names it batcat
 EOF
+}
+shell_extras_code() {
+  local e
+  if shell_engage_on && [[ " $SHELL_EXTRAS_ON " != *" helpers "* ]] && [ "$PROMPT_STYLE" != hud ]; then shell_target_code; fi
+  for e in $SHELL_EXTRAS_ON; do
+    case "$e" in
+      helpers) shell_helpers_code
+        shell_target_code
       ;;
+      safehist) shell_safehist_code zsh ;;
+      zoxide) echo 'command -v zoxide >/dev/null && eval "$(zoxide init zsh)"' ;;
+      eza) shell_eza_code ;;
       atuin) echo 'command -v atuin >/dev/null && eval "$(atuin init zsh --disable-up-arrow)"' ;;
     esac
   done
+  # last: a recorded terminal starts at the end of it
+  if shell_engage_on; then shell_engage_code zsh; shell_engage_tail zsh; fi
 }
 
 # Remove any managed prompt/history block, current or legacy (older script names wrote
 # pimpmypentest-* / pentestkit-* markers), so a new choice never stacks on an old one.
-shell_strip_legacy() {
-  local f="$1" p n
-  for p in pimpmypentest pentestkit redforge; do
-    for n in exegol-prompt prompt history-tuning extras; do
-      grep -qF "# ${p}-${n}-start" "$f" && sed -i "\|# ${p}-${n}-start|,\|# ${p}-${n}-end|d" "$f"
-    done
-  done
+shell_strip_legacy() {  # file — written through, so a symlinked ~/.zshrc (dotfiles repo) stays a symlink
+  local f="$1" tmp rc
+  tmp="$(mktemp)" || return 1
+  awk '
+    { l[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (l[i] ~ /^# (pimpmypentest|pentestkit|redforge)-(exegol-prompt|prompt|history-tuning|extras|bash|tmux|pwsh)-start[ \t]*$/) {
+          s = l[i]; sub(/[ \t]+$/, "", s); e = s; sub(/-start$/, "-end", e)
+          for (j = i + 1; j <= NR && index(l[j], s) != 1 && index(l[j], e) != 1; j++);
+          if (j <= NR && index(l[j], e) == 1) { if (n && out[n] == "") n--; i = j; continue }
+          bad = 1   # no end marker: never guess how much of the file is ours
+        }
+        out[++n] = l[i]
+      }
+      for (i = 1; i <= n; i++) print out[i]
+      exit bad ? 3 : 0
+    }' "$f" > "$tmp"; rc=$?
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then cmp -s "$tmp" "$f" || cat "$tmp" > "$f"; fi
+  rm -f "$tmp"
+  [ "$rc" -eq 3 ] && warn "$f has a RedForge '-start' line without its '-end' line. That part was left alone — remove it by hand."
   return 0
 }
 shell_has_legacy() { grep -qE '^# (pimpmypentest|pentestkit)-[a-z-]+-start' "$1" 2>/dev/null; }
@@ -489,6 +606,7 @@ shell_drop_missing_extras() {
   local e keep=""
   for e in $SHELL_EXTRAS_ON; do
     case "$e" in
+      engage) command -v python3 >/dev/null 2>&1 || { warn "The engagement tools need python3 — skipping that extra."; continue; } ;;
       zoxide|eza|atuin)
         if ! command -v "$e" >/dev/null 2>&1; then
           if apt_available "$e"; then warn "$e didn't install — skipping that extra. Try again with: ./${APP_CMD} shell"
@@ -505,6 +623,7 @@ shell_drop_missing_extras() {
 shell_need_packages() {
   local e pk=()
   for e in $SHELL_EXTRAS_ON; do read -ra _x <<<"${SHELL_EXTRA_PKGS[$e]:-}"; pk+=("${_x[@]}"); done
+  for e in $SHELL_ALSO; do command -v "${SHELL_ALSO_CMD[$e]}" >/dev/null 2>&1 || pk+=("${SHELL_ALSO_PKG[$e]}"); done
   [ "$PROMPT_STYLE" = starship ] && pk+=(starship)
   case "$PROMPT_STYLE" in starship|powerline) rf_has_glyph_font || pk+=(fonts-powerline) ;; esac
   [ "$PROMPT_STYLE" = starship ] && [ "$STARSHIP_PRESET" != redforge ] && ! rf_has_nerd_font && pk+=(fonts-nerd-symbols)
@@ -527,10 +646,11 @@ shell_apply_prompt() {
     return 0
   fi
   [ -f "$zshrc" ] || touch "$zshrc"
-  # zsh -n wrongly rejects some valid lines (e.g. one starting with "! cmd"), so only treat a
-  # parse failure as ours if the file parsed before this change.
+  # zsh -n exits 1 without a message for some valid files (e.g. ending in "! cmd"): only a real
+  # error message counts, and it's only ours if the file parsed before this change.
   local parsed_before=false
-  zsh -n "$zshrc" >/dev/null 2>&1 && parsed_before=true
+  [ -z "$(zsh -n "$zshrc" 2>&1)" ] && parsed_before=true
+  shell_engage_install || { error "Couldn't write $(shell_engage_file)."; return 1; }
   shell_has_legacy "$zshrc" && info "Replacing prompt/history blocks written by an older version of this script"
   shell_strip_legacy "$zshrc"
   if [ "$PROMPT_STYLE" = starship ] && command -v starship >/dev/null 2>&1; then
@@ -552,7 +672,8 @@ shell_apply_prompt() {
   info "Prompt: ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")$([ -n "$SHELL_EXTRAS_ON" ] && echo " · extras: ${SHELL_EXTRAS_ON}")"
   # a syntax error here would break every new terminal — check before leaving
   local perr
-  if ! perr="$(zsh -n "$zshrc" 2>&1)"; then
+  perr="$(zsh -n "$zshrc" 2>&1)"
+  if [ -n "$perr" ]; then
     if [ "$parsed_before" != true ]; then
       warn "zsh -n already reported a problem in ~/.zshrc before this change (not from RedForge) — left as is:"
       printf '%s\n' "$perr" | head -3 | sed 's/^/      /'
@@ -759,7 +880,7 @@ UI_PICKER=""
 shell_pick_style() {
   local s i=0 start=0
   prompt_warm style "${PROMPT_STYLES[@]}"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/3  Prompt style"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=style; UI_TITLE="1/4  Prompt style"
   _RF_PV_THEME="$PROMPT_THEME"
   for s in "${PROMPT_STYLES[@]}"; do
     [ "$s" = "$PROMPT_STYLE" ] && start=$i
@@ -774,7 +895,7 @@ shell_pick_style() {
 shell_pick_theme() {
   local t i=0 start=0
   prompt_warm theme "${PROMPT_THEMES[@]}"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/3  Color theme for '${PROMPT_STYLE}'"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=theme; UI_TITLE="2/4  Color theme for '${PROMPT_STYLE}'"
   _RF_PV_STYLE="$PROMPT_STYLE"
   for t in "${PROMPT_THEMES[@]}"; do
     [ "$t" = "$PROMPT_THEME" ] && start=$i
@@ -791,7 +912,7 @@ shell_pick_starship() {
   for t in "${PROMPT_THEMES[@]}"; do vals+=("redforge:$t"); done
   for p in "${STARSHIP_PRESETS[@]}"; do [ "$p" = redforge ] || vals+=("$p:$PROMPT_THEME"); done
   prompt_warm starship "${vals[@]}"; STARSHIP_PRESET="$keep"
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/3  Starship look"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=starship; UI_TITLE="2/4  Starship look"
   _RF_PV_STYLE=starship
   ui_head "RedForge color themes"
   for t in "${PROMPT_THEMES[@]}"; do
@@ -816,12 +937,12 @@ shell_pick_starship() {
 }
 shell_pick_extras() {
   local e
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/3  Extras"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="3/4  Extras"
   _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
   for e in "${SHELL_EXTRAS[@]}"; do
     ui_item "${SHELL_EXTRA_LABEL[$e]}" "$e" "${SHELL_EXTRA_DESC[$e]}" "" "" "$([[ " $SHELL_EXTRAS_ON " == *" $e "* ]] && echo 1 || echo 0)"
   done
-  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter apply · esc back"
+  UI_MODE=multi; UI_HINT="↑↓ move · space tick · enter next · esc back"
   ui_run
   [ "$UI_RET" = enter ] || return 1
   local on="" i
@@ -851,7 +972,8 @@ shell_picker() {
          else
            shell_pick_theme && stage=3 || stage=1
          fi ;;
-      3) shell_pick_extras && return 0 || stage=2 ;;
+      3) shell_pick_extras && stage=4 || stage=2 ;;
+      4) shell_pick_also && return 0 || stage=3 ;;
     esac
   done
 }
@@ -901,66 +1023,23 @@ cmd_shell_styles() {
   info "Nothing was changed. Apply one with ./${APP_CMD} shell (or --dry-run shell to click through the picker)."
 }
 
-cmd_shell() {
-  banner
-  shell_conf_load
-  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
-  local flags=false a got_theme=false got_preset=false
-  while [ $# -gt 0 ]; do
-    a="$1"; shift
-    case "$a" in
-      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
-      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
-      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
-      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
-                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
-      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin|none]"; return 1 ;;
-    esac
-  done
+# Copy ~/.zshrc to ~/.zshrc.bak.<time>. Keeps the 5 newest plus the very first one (your original).
+shell_backup_zshrc() {
+  local f="$1" b all=() old i
+  b="$f.bak.$(date +%s%N)"
+  cp "$f" "$b" || { error "Couldn't back up $f — nothing changed."; return 1; }
+  info "Backup: ${b/#$HOME/\~}"
+  mapfile -t all < <(find "$(dirname "$f")" -maxdepth 1 -type f -name "$(basename "$f").bak.*" -printf '%f\n' 2>/dev/null \
+    | grep -E '\.bak\.[0-9]{10,19}$' | awk -F. '{ print substr($NF, 1, 10), $0 }' | sort | cut -d' ' -f2-)
+  old=$(( ${#all[@]} - 6 ))
+  [ "$old" -gt 0 ] || return 0
+  for ((i = 1; i <= old; i++)); do rm -f -- "$(dirname "$f")/${all[$i]}"; done
+  note "Removed $old old backup(s): the 5 newest and your original are kept."
+}
 
-  # --theme alone with Starship means "Starship in this RedForge theme"
-  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
-  local zshrc="$HOME/.zshrc"
-  if [ "$flags" = false ] && ui_interactive; then
-    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
-    clear 2>/dev/null || true
-    banner
-  fi
-
-  section "Your shell"
-  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
-  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
-  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
-  echo ""
-  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
-  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
-  echo ""
-  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
-
-  if [ "$DRY_RUN" = true ]; then
-    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
-    shell_apply_prompt
-    shell_terminal_scheme
-    return 0
-  fi
-  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
-    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
-    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
-  fi
-
-  preflight_shell
-  shell_need_packages
-
-  local current_shell
-  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
-
-  if [ ! -f "$zshrc" ]; then
-    warn "No ~/.zshrc found yet — creating one."
-    touch "$zshrc"
-  fi
-
-  run_step "Backing up ~/.zshrc" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
-
+RF_FZF_LINE='[ -n "$(command -v fzf)" ] && eval "$(fzf --zsh)"'
+shell_wire_plugins() {
+  local zshrc="$1"
   # Plugin sourcing — apt packages install to /usr/share
   local autosuggest_path="/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
   local highlight_path="/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
@@ -994,9 +1073,162 @@ cmd_shell() {
       info "Wired in fzf (older package layout, using shipped example scripts)"
     fi
   fi
+}
+
+# ── root's own zsh ──
+# sudo -s / sudo -i read /root/.zshrc, so the look is written there too: same style and extras, red
+# user and frame. RedForge runs itself as root for this, with the choices as arguments.
+_root_home() { getent passwd root | cut -d: -f6; }
+_shell_as_root() {  # style|remove …
+  # REDFORGE_REEXEC: without it 99-main.sh sees sudo and re-launches as the user again
+  sudo env -u XDG_CONFIG_HOME -u ZDOTDIR REDFORGE_REEXEC=1 HOME="$(_root_home)" bash "$RF_SELF" shell __root "$@"
+}
+shell_style_root() {
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would style root's zsh too ($(_root_home)/.zshrc, backup first): same style, red user"; return 0; fi
+  ensure_sudo
+  # atuin keeps a database per user; root gets the rest
+  local ex; ex="$(sed -E 's/\batuin\b//; s/ +/ /g; s/^ | $//g' <<<"$SHELL_EXTRAS_ON")"
+  run_step "Styling root's shell (red user, so you can tell)" _shell_as_root style "$PROMPT_STYLE" "$PROMPT_THEME" "$STARSHIP_PRESET" "$ex" "$(shell_also_on bash && echo bash)" || return 1
+  case "$(getent passwd root | cut -d: -f7)" in */zsh) ;; *) note "Root's login shell isn't zsh: 'sudo -s' shows the new look, 'sudo -i' doesn't." ;; esac
+}
+cmd_shell_root() {  # runs as root: style <style> <theme> <preset> <extras> | remove
+  [ "$(id -u)" -eq 0 ] || { error "Internal command — use: ./${APP_CMD} shell --root"; return 1; }
+  local f="$HOME/.zshrc" x
+  if [ "${1:-}" = remove ]; then shell_also_remove bash; shell_remove_from "$f"; return; fi
+  [ "${1:-}" = style ] && [ $# -eq 6 ] && [[ " ${PROMPT_STYLES[*]} " == *" $2 "* ]] && [ -n "${PROMPT_THEME_COLORS[$3]:-}" ] \
+    && [[ " ${STARSHIP_PRESETS[*]} " == *" $4 "* ]] || { error "Bad arguments."; return 1; }
+  PROMPT_STYLE="$2"; PROMPT_THEME="$3"; STARSHIP_PRESET="$4"; SHELL_EXTRAS_ON=""; SHELL_ROOT=no; RF_ROOT_VARIANT=true
+  SHELL_ALSO=""; [ "$6" = bash ] && SHELL_ALSO=bash
+  SHELL_ALSO_SET=true
+  for x in $5; do [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] && SHELL_EXTRAS_ON+="${SHELL_EXTRAS_ON:+ }$x"; done
+  [ -f "$f" ] || { [ -f /etc/skel/.zshrc ] && cp /etc/skel/.zshrc "$f" || touch "$f"; }
+  shell_backup_zshrc "$f" && shell_wire_plugins "$f" && shell_apply_prompt && shell_also_apply
+}
+
+# ── remove ──
+shell_remove_from() {  # zshrc — take out RedForge's blocks and the plugin lines it added, nothing else
+  local f="$1" tmp st="$HOME/.config/starship.toml"
+  if [ -f "$f" ]; then
+    shell_backup_zshrc "$f" || return 1
+    shell_strip_legacy "$f"
+    tmp="$(mktemp)" || return 1
+    # only lines exactly as shell_wire_plugins writes them; Kali's own versions look different
+    grep -vxF -e 'source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh' \
+      -e 'source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh' -e "$RF_FZF_LINE" \
+      -e 'source /usr/share/doc/fzf/examples/key-bindings.zsh' -e 'source /usr/share/doc/fzf/examples/completion.zsh' "$f" > "$tmp"
+    [ $? -le 1 ] && { cmp -s "$tmp" "$f" || cat "$tmp" > "$f"; }
+    rm -f "$tmp"
+    info "RedForge's prompt, history settings and extras are out of ${f/#$HOME/\~}. Your own lines are untouched."
+  fi
+  if [ -f "$st" ] && head -1 "$st" | grep -q "^# RedForge theme"; then rm -f "$st"; info "Removed the Starship config RedForge generated."
+  elif [ "$PROMPT_STYLE" = starship ] && [ -f "$st" ]; then note "Left ~/.config/starship.toml in place (a Starship preset, maybe edited by you)."; fi
+  rm -f "$SHELL_CONF" "$(shell_engage_file)"
+}
+cmd_shell_remove() {
+  local a
+  banner; shell_conf_load
+  section "Remove the RedForge shell setup"
+  local t also="" mine=false
+  grep -qE '^# (pimpmypentest|pentestkit|redforge)-(exegol-prompt|prompt|history-tuning|extras)-start' "$HOME/.zshrc" 2>/dev/null && mine=true
+  for t in "${SHELL_ALSO_ALL[@]}"; do shell_also_has "$t" && also+="${also:+, }${SHELL_ALSO_LABEL[$t]%% —*}"; done
+  if [ "$mine" = false ] && [ -z "$also" ]; then info "There's no RedForge shell setup in ~/.zshrc."; return 0; fi
+  echo -e "  Takes out the prompt, history settings, extras$([ "$SHELL_ROOT" = yes ] && echo ", and the same in root's shell")$([ -n "$also" ] && echo ", and the look in: $also"). Everything else in those files stays."
+  if [ "$DRY_RUN" = true ]; then echo -e "${DIM}[dry-run]${NC} would back up ~/.zshrc and remove RedForge's blocks from it"; return 0; fi
+  if [ "$ASSUME_YES" != true ]; then
+    [ -t 0 ] || { warn "Not a terminal — re-run with --yes."; return 1; }
+    read -rp "$(echo -e "${CYAN}?${NC} Remove it? (a backup is taken first) [y/N]: ")" a
+    [[ "$a" =~ ^[Yy]$ ]] || { note "Nothing changed."; return 0; }
+  fi
+  if [ "$SHELL_ROOT" = yes ]; then ensure_sudo; run_step "Removing it from root's shell" _shell_as_root remove || warn "Root's shell wasn't changed."; fi
+  for t in "${SHELL_ALSO_ALL[@]}"; do shell_also_remove "$t"; done
+  shell_remove_from "$HOME/.zshrc" || return 1
+  grep -qxF "$RF_BLOCK_BEGIN" "$HOME/.zshrc" 2>/dev/null && note "Kept: the PATH block your pipx, Go, Rust and Nim tools need."
+  note "Terminal background: ./${APP_CMD} terminal kali puts Kali's back. Zsh stays your shell."
+  note "Open a new terminal to see it."
+}
+
+cmd_shell() {
+  banner
+  shell_conf_load
+  # flags: --style <s> --theme <t> --preset <starship-preset> --extras <a,b|none>  (no picker)
+  local flags=false a ans="" got_theme=false got_preset=false
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --style)  [[ " ${PROMPT_STYLES[*]} " == *" ${1:-} "* ]] || { error "Unknown style '${1:-}'. Styles: ${PROMPT_STYLES[*]}"; return 1; }; PROMPT_STYLE="$1"; shift; flags=true ;;
+      --theme)  [ -n "${PROMPT_THEME_COLORS[${1:-x}]:-}" ] || { error "Unknown theme '${1:-}'. Themes: ${PROMPT_THEMES[*]}"; return 1; }; PROMPT_THEME="$1"; shift; flags=true; got_theme=true ;;
+      --preset) got_preset=true; [[ " ${STARSHIP_PRESETS[*]} " == *" ${1:-} "* ]] || { error "Unknown Starship preset '${1:-}'. Presets: ${STARSHIP_PRESETS[*]}"; return 1; }; STARSHIP_PRESET="$1"; shift; flags=true ;;
+      --extras) local x ok=""; for x in ${1//,/ }; do [ "$x" = none ] && continue; [ -n "${SHELL_EXTRA_LABEL[$x]:-}" ] || { error "Unknown extra '$x'. Extras: ${SHELL_EXTRAS[*]}"; return 1; }; ok+="$x "; done
+                SHELL_EXTRAS_ON="${ok% }"; shift; flags=true ;;
+      --also)    local y got=""; for y in ${1//,/ }; do [ "$y" = none ] && continue; [ "$y" = powershell ] && y=pwsh; [ -n "${SHELL_ALSO_LABEL[$y]:-}" ] || { error "Unknown name '$y' for --also. Use: ${SHELL_ALSO_ALL[*]} (or none)"; return 1; }; got+="$y "; done
+                 [ -n "${1:-}" ] || { error "--also needs a list: bash,tmux,pwsh or none"; return 1; }
+                 SHELL_ALSO="${got% }"; SHELL_ALSO_SET=true; shift; flags=true ;;
+      --root)    SHELL_ROOT=yes; flags=true ;;
+      --no-root) SHELL_ROOT=no; flags=true ;;
+      *) error "Unknown option: $a"; echo "Usage: ./${APP_CMD} shell [--style ${PROMPT_STYLES[*]// /|}] [--theme <theme>] [--preset <starship-preset>] [--extras helpers,zoxide,eza,atuin,engage,safehist|none] [--also bash,tmux,pwsh|none] [--root|--no-root]"; return 1 ;;
+    esac
+  done
+
+  # --theme alone with Starship means "Starship in this RedForge theme"
+  [ "$got_theme" = true ] && [ "$got_preset" = false ] && STARSHIP_PRESET=redforge
+  local zshrc="$HOME/.zshrc"
+  if [ "$flags" = false ] && ui_interactive; then
+    shell_picker || { clear 2>/dev/null || true; warn "Cancelled — no changes made."; return 0; }
+    clear 2>/dev/null || true
+    banner
+  fi
+
+  section "Your shell"
+  echo -e "  ${BOLD}Prompt${NC}  ${PROMPT_STYLE_LABEL[$PROMPT_STYLE]%% —*}$([ "$PROMPT_STYLE" = starship ] && echo " · $(starship_label)" || echo " · theme ${PROMPT_THEME}")"
+  echo -e "  ${BOLD}Extras${NC}  ${SHELL_EXTRAS_ON:-none}"
+  [ -z "$SHELL_ALSO" ] || echo -e "  ${BOLD}Also${NC}    ${SHELL_ALSO// /, }"
+  echo -e "  ${BOLD}Always${NC}  zsh-autosuggestions, zsh-syntax-highlighting, fzf (Ctrl+R / Ctrl+T), 50k shared history"
+  echo ""
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" idle | sed 's/^/    /'; echo
+  prompt_render "$PROMPT_STYLE" "$PROMPT_THEME" busy | sed 's/^/    /'; echo
+  echo ""
+  shell_has_legacy "$zshrc" && note "Your ~/.zshrc has prompt/history blocks from an older version of this script — they get replaced, not duplicated."
+
+  if [ "$DRY_RUN" = true ]; then
+    echo -e "${DIM}[dry-run]${NC} would install zsh, fzf, zsh-autosuggestions, zsh-syntax-highlighting$([ -n "$SHELL_EXTRAS_ON" ] && echo " + packages for: $SHELL_EXTRAS_ON"), back up ~/.zshrc and write the blocks above."
+    shell_apply_prompt
+    shell_also_apply
+    shell_terminal_scheme
+    [ "$SHELL_ROOT" = yes ] && [ "$(id -u)" -ne 0 ] && shell_style_root
+    return 0
+  fi
+  if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+    read -rp "$(echo -e "${CYAN}?${NC} Apply this to ~/.zshrc? (a backup is taken first) [Y/n]: ")" a
+    [[ "$a" =~ ^[Nn]$ ]] && { warn "Skipped — no changes made."; return 0; }
+  fi
+
+  preflight_shell
+  shell_need_packages
+
+  local current_shell
+  current_shell="$(getent passwd "$(whoami)" | cut -d: -f7)"
+
+  if [ ! -f "$zshrc" ]; then
+    warn "No ~/.zshrc found yet — creating one."
+    touch "$zshrc"
+  fi
+
+  shell_backup_zshrc "$zshrc" || return 1
+  shell_wire_plugins "$zshrc"
 
   shell_apply_prompt || return 1
+  shell_also_apply
   shell_terminal_scheme
+
+  if [ "$(id -u)" -ne 0 ]; then
+    if [ "$flags" = false ] && [ "$ASSUME_YES" != true ] && [ -t 0 ]; then
+      a=y; [ "$SHELL_ROOT" = no ] && a=n
+      read -rp "$(echo -e "${CYAN}?${NC} Give root's shell (sudo -s) the same look, with a red user so you can tell? [$([ "$a" = y ] && echo Y/n || echo y/N)]: ")" ans
+      case "${ans:-$a}" in [Yy]*) SHELL_ROOT=yes ;; *) SHELL_ROOT=no ;; esac
+      shell_conf_save
+    fi
+    if [ "$SHELL_ROOT" = yes ]; then shell_style_root || warn "Root's shell wasn't changed; yours is done."; fi
+  fi
 
   echo ""
   if [ "$current_shell" != "$(command -v zsh)" ]; then
@@ -1024,7 +1256,7 @@ cmd_shell() {
   info "Ctrl+R fuzzy-searches history; new commands only ghost after they've been run once."
   info "Re-run './${APP_CMD} shell' any time to switch style/theme — managed blocks always refresh cleanly."
   info "See every style and theme side by side: './${APP_CMD} shell styles'"
-  info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup."
+  info "If anything breaks, './${APP_CMD} shell restore' rolls ~/.zshrc back to a pre-change backup, and 'shell remove' takes out only RedForge's part."
 }
 
 # ── Restore ──────────────────────────────────────────────────────
@@ -1082,10 +1314,11 @@ cmd_shell_restore() {
   fi
 
   if [ -f "$zshrc" ]; then
-    run_step "Snapshotting current ~/.zshrc before restore" cp "$zshrc" "${zshrc}.bak.$(date +%s%N)"
+    # copied first: pruning old backups must never remove the one being restored
+    cp "$chosen" "$zshrc.restore" && shell_backup_zshrc "$zshrc" || { rm -f "$zshrc.restore"; return 1; }
   fi
 
-  run_step "Restoring $(basename "$chosen")" cp "$chosen" "$zshrc"
+  if [ -f "$zshrc.restore" ]; then cat "$zshrc.restore" > "$zshrc"; rm -f "$zshrc.restore"; else cp "$chosen" "$zshrc"; fi || { error "Couldn't write ~/.zshrc"; return 1; }
   info "Restored. Run 'zsh' now (or 'source ~/.zshrc' in an existing zsh session) to pick it up."
 }
 

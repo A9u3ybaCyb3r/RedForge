@@ -1561,7 +1561,7 @@ the old look is the `classic` style in the `kali-red` theme, which is the defaul
 | `PROMPT_STYLES` | `classic exegol hud minimal powerline starship` | labels/descriptions in `PROMPT_STYLE_LABEL` / `PROMPT_STYLE_DESC` |
 | `PROMPT_THEMES` | `kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night` | `PROMPT_THEME_COLORS[theme]` = 10 colors: frame user host path accent skull error, then for Powerline/Starship segment-1 bg, segment-1 text, segment-2 bg (zsh names or 256-color numbers) |
 | `STARSHIP_PRESETS` | `redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font` | `redforge` = `starship_theme_toml <theme>` (generated from the RedForge theme); the rest come from `starship preset <name>` on stdout. (`-o <file>` refuses an existing file, which broke previews and re-applying in 3.3.0.) |
-| `SHELL_EXTRAS` | `helpers zoxide eza atuin` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS`; `shell_drop_missing_extras` turns off zoxide/eza/atuin when the tool isn't there after the install step |
+| `SHELL_EXTRAS` | `helpers zoxide eza atuin engage safehist` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS`; `shell_drop_missing_extras` turns off zoxide/eza/atuin when the tool isn't there after the install step |
 
 The choice is stored in `~/.config/redforge/shell.conf` (`STYLE=`, `THEME=`,
 `STARSHIP=`, `EXTRAS=`). `shell_conf_load` parses it as plain `KEY="value"`
@@ -1805,7 +1805,7 @@ SHELL
                               Same without the picker. Styles: classic exegol hud minimal powerline starship
                               Themes: kali-red dracula catppuccin tokyo-night nord gruvbox matrix mono
                               Starship: --preset tokyo-night|gruvbox-rainbow|pastel-powerline|...
-                              Extras: helpers zoxide eza atuin (or none)
+                              Extras: helpers zoxide eza atuin engage safehist (or none)
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
 SYSTEM & VM SETUP
@@ -2754,6 +2754,45 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   Tests: `ci/helpers/terminal-ini.sh` runs the real functions on a scratch
   ini with a fake `qterminal` process (closed → written at once; open →
   written right after it exits); cli dry-run tests; UI test.
+  **Shell fixes — 3.5.0:** `shell_timing_code` redraws the prompt from a
+  `line-finish` hook (needs `zmodload zsh/zle` first, or the hook silently
+  isn't added) and sets `RF_STAMP`/`RF_DUR`; `zle reset-prompt` keeps `%?`.
+  `shell_target_code` shares `$TARGET` through `/run/user/<uid>/redforge-target`
+  (synced in precmd, preexec and line-finish; value checked on write and read).
+  `shell --root` re-runs the script through sudo as `shell __root style …`, so
+  root's file goes through the same code with `RF_ROOT_VARIANT` (red user).
+  `shell_strip_legacy` writes through symlinks and leaves a block without an
+  end marker alone (it used to delete to the end of the file);
+  `shell_backup_zshrc` keeps the original plus the 5 newest. Tests:
+  `ci/helpers/shell-live.py`, group `ci/run-tests.sh shell`.
+  **Bash, tmux, PowerShell — 3.5.0:** `src/22-shell-more.sh`, one block per
+  file (`redforge-bash|tmux|pwsh`), `ALSO=` in `shell.conf`. Bash: the prompt is
+  built in a `PROMPT_COMMAND` *array* entry (Kali's `~/.bashrc` overwrites the
+  plain variable after the first prompt); names go into `PS1` as variables, never
+  as text, or bash would run a `$(…)` in a folder name; `PS0` starts the timer and
+  prints the Enter time; a `DEBUG` trap syncs the target only if there is none.
+  PowerShell: the Enter key handler stamps through `InvokePrompt`, which needs
+  `ExtraPromptLineCount` and a prompt that doesn't wrap (`RF_Fits`). tmux: the
+  status bar runs `~/.config/redforge/tmux-status.sh`; its output may never hold a
+  `#`. Tests: `ci/helpers/shell-more-live.py` reads real screens through a private
+  tmux server.
+  **Engagement tools — 3.5.0:** `src/24-engage.sh`, extras `engage` and
+  `safehist`. `engage.py` (written to `~/.config/redforge/`) does the file work;
+  the shells only read `/run/user/<uid>/redforge-engage` (name, folder, domain,
+  recording) from `rf_target_sync`, so it follows the target's hooks. Saved values
+  live in `<folder>/engagement.conf`: parsed and checked, never executed.
+  Recording wraps the terminal in `script`; the inner shell prints an invisible
+  mark (`OSC 7757`, with a random id a remote host can't guess) before and after
+  each command and writes the command itself to `logs/*.cmds`. `engage transcript`
+  cuts the output out between marks and replays cursor movement. When recording
+  must stop or the client changes, the inner shell writes its folder to `*.back`
+  and exits at the next prompt; with background jobs it waits, so none is killed.
+  The start code must stay the last line of the block. Bash: the `S` mark goes
+  after the Enter time in `PS0`; recorded shells empty `HISTCONTROL` and drop
+  spaced and repeated entries themselves, so the log has every command.
+  `shell_secret_res` holds the patterns once, in a form zsh, bash and .NET all
+  accept. zsh returns 2 from `zshaddhistory`, bash runs `history -d` before
+  `history -a`, PowerShell returns `MemoryOnly`. Tests: `ci/helpers/engage-live.py`.
   **Source layout — 3.5.0:** edit `src/*.sh`, not `redforge`. `ci/build.sh`
   joins them in name order (the numbers) and the static tests fail when the two
   differ. The split is purely textual, so everything below about the single

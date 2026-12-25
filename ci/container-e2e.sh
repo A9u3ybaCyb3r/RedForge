@@ -24,7 +24,7 @@ strip() { sed 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
 echo "═══ $PRETTY_NAME  ($(uname -m)) ═══"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null 2>&1
-apt-get install -y -qq --no-install-recommends git curl ca-certificates python3 ncurses-bin sudo pipx golang-go procps \
+apt-get install -y -qq --no-install-recommends git curl ca-certificates python3 ncurses-bin sudo tmux powershell pipx golang-go procps \
   shellcheck file zsh xz-utils fzf zsh-autosuggestions zsh-syntax-highlighting passwd iproute2 >/dev/null 2>&1 \
   || { echo "apt install failed"; exit 2; }
 
@@ -34,7 +34,9 @@ cd /rf || exit 2
 SUITE="$(mktemp -d)"; pids=(); rc=0   # the groups don't share anything, so run them side by side
 for g in static cli ui; do bash ci/run-tests.sh "$g" > "$SUITE/$g" 2>&1 & pids+=($!); done
 for g in "${pids[@]}"; do wait "$g" || rc=1; done
-OUT="$(cat "$SUITE/static" "$SUITE/cli" "$SUITE/ui")"; rm -rf "$SUITE"
+# real terminals with real timing: alone, one file at a time, or a busy machine makes them flaky
+RF_SHELL_SEQ=1 bash ci/run-tests.sh shell > "$SUITE/shell" 2>&1 || rc=1
+OUT="$(cat "$SUITE/static" "$SUITE/cli" "$SUITE/ui" "$SUITE/shell")"; rm -rf "$SUITE"
 echo "$OUT" | grep -E '^NOT OK|^ok     - ui_tests|^passed' ; echo "$OUT" | grep -A12 '^NOT OK' | head -60
 [ "$rc" -eq 0 ] && ok "test suite: $(echo "$OUT" | grep '^passed' | tr -s ' ' | paste -sd ';')" || nok "test suite failed"
 cd /
@@ -222,6 +224,35 @@ else
   grep -q "keeping the Classic prompt" <<<"$OUT" && ok "no Starship package here — falls back to Classic cleanly" || nok "starship fallback" "$OUT"
 fi
 zsh -n "/home/$NEW/.zshrc" && ok ".zshrc parses" || nok ".zshrc parses"
+
+# ── 3b. root's shell, then removing it all ──
+echo; echo "── shell: root's own zsh, shell remove ──"
+[ -f /root/.zshrc ] || cp /etc/skel/.zshrc /root/.zshrc 2>/dev/null || echo '# root' > /root/.zshrc
+printf '\nexport ROOTS_OWN=1\n' >> /root/.zshrc; cp /root/.zshrc /tmp/root.orig
+OUT="$(as "$NEW" "bash $RF shell --style classic --theme matrix --extras helpers --root" | strip)"
+grep -q "RF_US='196'" /root/.zshrc && grep -q "RF_US='46'" "/home/$NEW/.zshrc" && ok "root's shell gets the style with a red user; yours keeps the theme" || nok "root's shell styled" "$OUT"
+[ "$(stat -c %U /root/.zshrc)" = root ] && [ -z "$(find "/home/$NEW" -maxdepth 3 -user root -newer /tmp/root.orig 2>/dev/null)" ] && ok "no file changes owner" || nok "file owners" "$(find "/home/$NEW" -maxdepth 3 -user root 2>&1)"
+echo 'print -P -- "$PROMPT"; print own=$ROOTS_OWN' > /tmp/show-prompt.zsh; chmod 644 /tmp/show-prompt.zsh
+OUT="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color sudo -s zsh -i -c 'source /tmp/show-prompt.zsh'")"
+grep -q $'\e\\[38;5;196mroot' <<<"$OUT" && grep -q 'own=1' <<<"$OUT" && ok "sudo -s shows a red root prompt" || nok "sudo -s prompt" "$(cat -v <<<"$OUT")"
+OUT="$(as "$NEW" "bash $RF shell --theme blood" | strip)"
+grep -q 'theme: blood' /root/.zshrc && ok "changing your theme updates root's shell too" || nok "root follows theme changes" "$OUT"
+cp "/home/$NEW/.bashrc" /tmp/bashrc.orig; cp /root/.bashrc /tmp/root-bashrc.orig 2>/dev/null || : > /tmp/root-bashrc.orig
+apt-get remove -y -qq tmux powershell >/dev/null 2>&1   # RedForge has to install them itself here
+OUT="$(as "$NEW" "bash $RF shell --also bash,tmux,pwsh" | strip)"
+command -v tmux >/dev/null && command -v pwsh >/dev/null && ok "--also has tmux and PowerShell installed" || nok "--also installs" "$OUT"
+grep -q 'redforge-bash-start' "/home/$NEW/.bashrc" && grep -q 'redforge-tmux-start' "/home/$NEW/.tmux.conf" && grep -q 'redforge-pwsh-start' "/home/$NEW/.config/powershell/Microsoft.PowerShell_profile.ps1" && ok "Bash, tmux and PowerShell get the look" || nok "--also writes" "$OUT"
+grep -q "RF_FR='.*;196m" /root/.bashrc && ! grep -q "RF_FR='.*;196m" "/home/$NEW/.bashrc" && [ ! -e /root/.tmux.conf ] && ok "root's bash gets a red frame; root's tmux is left alone" || nok "root's bash" "$OUT"
+OUT="$(as "$NEW" "bash $RF shell --extras helpers,engage,safehist" | strip)"
+OUT+="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color script -qec \"zsh -i -c 'engage client1 --target 10.9.8.7 --domain corp.local'\" /dev/null" | strip)"
+[ "$(stat -c %a:%U "/home/$NEW/engagements/client1")" = "700:$NEW" ] && grep -qx 'TARGET=10.9.8.7' "/home/$NEW/engagements/client1/engagement.conf" && ok "engage creates the client's private folder and saves the target" || nok "engage" "$OUT"
+OUT="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color sudo -s zsh -i -c 'engage beta'" 2>&1 | strip)"
+grep -q 'run it as your own user' <<<"$OUT" && [ ! -e /root/engagements ] && ok "a sudo root shell can't create engagements as root" || nok "engage in a root shell" "$OUT"
+OUT="$(as "$NEW" "bash $RF --yes shell remove" | strip)"
+[ ! -e "/home/$NEW/.config/redforge/engage.py" ] && [ ! -e /root/.config/redforge/engage.py ] && [ -d "/home/$NEW/engagements/client1" ] && ok "shell remove takes engage out and keeps the engagement" || nok "shell remove and engage" "$OUT"
+diff /tmp/bashrc.orig "/home/$NEW/.bashrc" && [ ! -e "/home/$NEW/.tmux.conf" ] && diff /tmp/root-bashrc.orig /root/.bashrc && ok "shell remove gives both ~/.bashrc files back" || nok "shell remove for bash" "$OUT"
+! grep -q 'redforge-prompt' "/home/$NEW/.zshrc" && zsh -n "/home/$NEW/.zshrc" && ok "shell remove cleans your ~/.zshrc" || nok "shell remove" "$OUT"
+diff <(grep . /tmp/root.orig) <(grep . /root/.zshrc) >/dev/null && ok "shell remove gives root its original ~/.zshrc back" || nok "shell remove for root" "$OUT"$'\n'"$(diff /tmp/root.orig /root/.zshrc)"
 
 echo; echo "════ $PRETTY_NAME: passed $P  failed $F ════"
 [ "$F" -eq 0 ] || printf '  - %s\n' "${FAILED[@]}"
