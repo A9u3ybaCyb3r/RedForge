@@ -2,7 +2,7 @@
 """Bash, tmux and PowerShell with RedForge's look, used for real. Every shell runs in a private tmux
 server, so the checks read what is actually on the screen. Throw-away HOMEs; the user's own tmux
 server and target file are never touched. Usage: shell-more-live.py <redforge>   (PASS/FAIL/SKIP lines)"""
-import os, re, shutil, subprocess, sys, tempfile, time
+import glob, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 RF = os.path.realpath(sys.argv[1])
@@ -259,5 +259,8 @@ try:
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(guard, jobs))
 finally:
+    # a theme change leaves a helper waiting for QTerminal to close: stop the ones started here
+    for f in glob.glob(TOP + "/*/.config/redforge/qterminal-pending.pid"):
+        subprocess.run(["kill", open(f).read().strip()], capture_output=True)
     shutil.rmtree(TOP, ignore_errors=True)
 print("\n".join(out))

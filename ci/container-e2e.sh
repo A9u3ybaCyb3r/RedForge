@@ -194,15 +194,18 @@ grep -q '^\[' "/home/$NEW/.config/redforge/custom-tools.conf" && nok "custom rem
 
 # ── 3. shell: Starship + every extra, real installs ───────────
 echo; echo "── shell: Starship + extras on $NEW ──"
-OUT="$(as "$NEW" "bash $RF shell --style starship --theme matrix --extras helpers,zoxide,eza,atuin" | strip)"
+OUT="$(as "$NEW" "bash $RF shell --style starship --theme matrix --extras helpers,zoxide,eza,atuin,toolcolors" | strip)"
 echo "$OUT" | grep -E '✖|▲|Prompt:' | sed 's/^/   /'
 for c in starship zoxide eza rlwrap; do chk "$c installed" command -v "$c"; done
 # atuin comes and goes in the repos: either it's installed, or it's announced and really left out
 if command -v atuin >/dev/null || apt-cache show atuin >/dev/null 2>&1; then chk "atuin installed" command -v atuin
 elif grep -q "atuin isn't available in this distro's apt repos" <<<"$OUT" && ! grep -q 'extras:.*atuin' <<<"$OUT" \
-  && grep -qx 'EXTRAS="helpers zoxide eza"' "/home/$NEW/.config/redforge/shell.conf" && ! grep -q 'atuin init' "/home/$NEW/.zshrc"; then ok "atuin not in this distro's repos — announced and skipped"
+  && grep -qx 'EXTRAS="helpers zoxide eza toolcolors"' "/home/$NEW/.config/redforge/shell.conf" && ! grep -q 'atuin init' "/home/$NEW/.zshrc"; then ok "atuin not in this distro's repos — announced and skipped"
 else nok "atuin skipped cleanly" "$OUT"; fi
 { command -v bat || command -v batcat; } >/dev/null && ok "bat installed" || nok "bat installed"
+OUT="$(as "$NEW" "TERM=xterm-256color zsh -i -c 'whence -p batcat bat | head -1; echo if | \$(whence -p batcat bat | head -1) -p --color=always -l bash; mkdir -p ~/x/sub; eza --color=always ~/x; command ls --color=always ~/x; echo b | fzf -f b'" 2>&1 | cat -v)"
+grep -q '1;38;5;118mif' <<<"$OUT" && [ "$(grep -c '38;5;118;1msub\|1;38;5;118msub' <<<"$OUT")" = 2 ] && grep -qx b <<<"$OUT" && ! grep -qi 'unknown theme\|invalid' <<<"$OUT" \
+  && ok "ls, eza, fzf and bat use the theme's colors" || nok "toolcolors" "$OUT"
 if command -v starship >/dev/null; then
   grep -q 'STYLE="starship"' "/home/$NEW/.config/redforge/shell.conf" && ok "Starship chosen and saved" || nok "Starship saved" "$OUT"
   grep -q "RedForge theme 'matrix'" "/home/$NEW/.config/starship.toml" && ok "starship.toml generated in the matrix theme" || nok "starship.toml (matrix)" "$(head -3 "/home/$NEW/.config/starship.toml" 2>&1)"
@@ -229,14 +232,16 @@ zsh -n "/home/$NEW/.zshrc" && ok ".zshrc parses" || nok ".zshrc parses"
 echo; echo "── shell: root's own zsh, shell remove ──"
 [ -f /root/.zshrc ] || cp /etc/skel/.zshrc /root/.zshrc 2>/dev/null || echo '# root' > /root/.zshrc
 printf '\nexport ROOTS_OWN=1\n' >> /root/.zshrc; cp /root/.zshrc /tmp/root.orig
-OUT="$(as "$NEW" "bash $RF shell --style classic --theme matrix --extras helpers --root" | strip)"
+OUT="$(as "$NEW" "bash $RF shell --style classic --theme matrix --extras helpers,toolcolors --root" | strip)"
+[ -s /root/.config/bat/themes/RedForge.tmTheme ] && [ "$(stat -c %U /root/.config/bat/themes/RedForge.tmTheme)" = root ] && grep -q '^export LS_COLORS=' /root/.zshrc && ok "root gets the matching colors too" || nok "root's toolcolors" "$OUT"
 grep -q "RF_US='196'" /root/.zshrc && grep -q "RF_US='46'" "/home/$NEW/.zshrc" && ok "root's shell gets the style with a red user; yours keeps the theme" || nok "root's shell styled" "$OUT"
 [ "$(stat -c %U /root/.zshrc)" = root ] && [ -z "$(find "/home/$NEW" -maxdepth 3 -user root -newer /tmp/root.orig 2>/dev/null)" ] && ok "no file changes owner" || nok "file owners" "$(find "/home/$NEW" -maxdepth 3 -user root 2>&1)"
 echo 'print -P -- "$PROMPT"; print own=$ROOTS_OWN' > /tmp/show-prompt.zsh; chmod 644 /tmp/show-prompt.zsh
 OUT="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color sudo -s zsh -i -c 'source /tmp/show-prompt.zsh'")"
 grep -q $'\e\\[38;5;196mroot' <<<"$OUT" && grep -q 'own=1' <<<"$OUT" && ok "sudo -s shows a red root prompt" || nok "sudo -s prompt" "$(cat -v <<<"$OUT")"
-OUT="$(as "$NEW" "bash $RF shell --theme blood" | strip)"
-grep -q 'theme: blood' /root/.zshrc && ok "changing your theme updates root's shell too" || nok "root follows theme changes" "$OUT"
+OUT="$(as "$NEW" "bash $RF shell --theme blood --colors frame=33 --show target,git,clock" | strip)"
+grep -q "RF_SHOW=' target git clock '" /root/.zshrc && grep -q "RF_SHOW=' target git clock '" "/home/$NEW/.zshrc" && grep -q "RF_FR='33'" "/home/$NEW/.zshrc" && grep -q "RF_FR='196'" /root/.zshrc && ok "root's prompt shows the same parts; its frame stays red with your own colors" || nok "root follows --show" "$OUT"
+grep -q 'theme: custom' /root/.zshrc && ok "changing your theme updates root's shell too" || nok "root follows theme changes" "$OUT"
 cp "/home/$NEW/.bashrc" /tmp/bashrc.orig; cp /root/.bashrc /tmp/root-bashrc.orig 2>/dev/null || : > /tmp/root-bashrc.orig
 apt-get remove -y -qq tmux powershell >/dev/null 2>&1   # RedForge has to install them itself here
 OUT="$(as "$NEW" "bash $RF shell --also bash,tmux,pwsh" | strip)"
@@ -249,6 +254,7 @@ OUT+="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color script -qec \"zsh -i -
 OUT="$(as "$NEW" "SHELL=/usr/bin/zsh TERM=xterm-256color sudo -s zsh -i -c 'engage beta'" 2>&1 | strip)"
 grep -q 'run it as your own user' <<<"$OUT" && [ ! -e /root/engagements ] && ok "a sudo root shell can't create engagements as root" || nok "engage in a root shell" "$OUT"
 OUT="$(as "$NEW" "bash $RF --yes shell remove" | strip)"
+[ ! -e "/home/$NEW/.config/bat" ] && [ ! -e /root/.config/bat ] && ok "shell remove takes bat's theme out" || nok "shell remove and bat" "$OUT"
 [ ! -e "/home/$NEW/.config/redforge/engage.py" ] && [ ! -e /root/.config/redforge/engage.py ] && [ -d "/home/$NEW/engagements/client1" ] && ok "shell remove takes engage out and keeps the engagement" || nok "shell remove and engage" "$OUT"
 diff /tmp/bashrc.orig "/home/$NEW/.bashrc" && [ ! -e "/home/$NEW/.tmux.conf" ] && diff /tmp/root-bashrc.orig /root/.bashrc && ok "shell remove gives both ~/.bashrc files back" || nok "shell remove for bash" "$OUT"
 ! grep -q 'redforge-prompt' "/home/$NEW/.zshrc" && zsh -n "/home/$NEW/.zshrc" && ok "shell remove cleans your ~/.zshrc" || nok "shell remove" "$OUT"

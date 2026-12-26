@@ -1558,10 +1558,11 @@ the old look is the `classic` style in the `kali-red` theme, which is the defaul
 
 | Setting | Values | Where |
 |---|---|---|
-| `PROMPT_STYLES` | `classic exegol hud minimal powerline starship` | labels/descriptions in `PROMPT_STYLE_LABEL` / `PROMPT_STYLE_DESC` |
+| `PROMPT_STYLES` | `classic exegol hud minimal powerline report starship` | labels/descriptions in `PROMPT_STYLE_LABEL` / `PROMPT_STYLE_DESC` |
+| `PROMPT_PARTS` | `client target vpn git venv took exit clock` | defaults per style in `PROMPT_SHOW_DEFAULT`; `SHOW=` in `shell.conf` only when they differ, `none` = nothing |
 | `PROMPT_THEMES` | `kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night` | `PROMPT_THEME_COLORS[theme]` = 10 colors: frame user host path accent skull error, then for Powerline/Starship segment-1 bg, segment-1 text, segment-2 bg (zsh names or 256-color numbers) |
 | `STARSHIP_PRESETS` | `redforge tokyo-night gruvbox-rainbow pastel-powerline catppuccin-powerline bracketed-segments plain-text-symbols no-nerd-font` | `redforge` = `starship_theme_toml <theme>` (generated from the RedForge theme); the rest come from `starship preset <name>` on stdout. (`-o <file>` refuses an existing file, which broke previews and re-applying in 3.3.0.) |
-| `SHELL_EXTRAS` | `helpers zoxide eza atuin engage safehist` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS`; `shell_drop_missing_extras` turns off zoxide/eza/atuin when the tool isn't there after the install step |
+| `SHELL_EXTRAS` | `helpers zoxide eza atuin engage safehist compact toolcolors` | code in `shell_extras_code`, apt packages in `SHELL_EXTRA_PKGS`; `shell_drop_missing_extras` turns off zoxide/eza/atuin when the tool isn't there after the install step |
 
 The choice is stored in `~/.config/redforge/shell.conf` (`STYLE=`, `THEME=`,
 `STARSHIP=`, `EXTRAS=`). `shell_conf_load` parses it as plain `KEY="value"`
@@ -1572,7 +1573,7 @@ lines — never `source`d — and ignores any value that isn't in the lists abov
 - `prompt_code <style> <theme>` prints the zsh code for one style: a shared
   prelude (`promptinit; prompt off` — see the Parrot bug below —
   `PROMPT_SUBST`, `VIRTUAL_ENV_DISABLE_PROMPT=1`, the seven `RF_*` color
-  variables, `rf_venv`, `rf_tunip`) and then the style's own `PROMPT` /
+  variables, `rf_venv`, `rf_tunip`, `rf_vpn`) and then the style's own `PROMPT` /
   `RPROMPT`. Colors are variables, so one style serves every theme.
 - `rf_tunip` reads the first IPv4 of a `tun*`/`wg*` interface with `ip -4 -o
   addr`; the HUD shows it only when a VPN is up, and `$TARGET` only when set
@@ -1802,10 +1803,10 @@ SHELL
                               (zsh, autosuggestions, syntax highlighting, fzf and history always)
   shell styles                Show every prompt style and color theme, rendered
   shell --style S --theme T --extras a,b
-                              Same without the picker. Styles: classic exegol hud minimal powerline starship
+                              Same without the picker. Styles: classic exegol hud minimal powerline report starship
                               Themes: kali-red dracula catppuccin tokyo-night nord gruvbox matrix mono
                               Starship: --preset tokyo-night|gruvbox-rainbow|pastel-powerline|...
-                              Extras: helpers zoxide eza atuin engage safehist (or none)
+                              Extras: helpers zoxide eza atuin engage safehist compact toolcolors (or none)
   shell restore               Roll ~/.zshrc back to a backup taken before 'shell'
 
 SYSTEM & VM SETUP
@@ -2793,6 +2794,41 @@ take a snapshot first, know how to reach a TTY (Ctrl+Alt+F3), and answer *no* un
   `shell_secret_res` holds the patterns once, in a form zsh, bash and .NET all
   accept. zsh returns 2 from `zshaddhistory`, bash runs `history -d` before
   `history -a`, PowerShell returns `MemoryOnly`. Tests: `ci/helpers/engage-live.py`.
+  **What the prompt shows — 3.5.0:** `--show` / picker screen 3. The generated
+  code is the same for every choice: `RF_SHOW` holds the parts and `rf_parts`
+  (zsh, bash) or `$parts` (PowerShell) returns them as kind, color, text; each
+  style only decides how to draw one. In Starship the parts are modules in the
+  `format` line. `rf_git` reads `.git/HEAD` itself: running git in a hostile
+  repository can start programs from its config. The branch name is reduced to
+  `A-Za-z0-9._/-`. `report` shows no user, host or folder and sets a neutral
+  window title. Tests: `ci/helpers/prompt-parts.py`.
+  **Compact history — 3.5.0:** `shell_compact_code`. The `line-finish` hook swaps
+  `PROMPT`/`RPROMPT` for the short form and calls `zle reset-prompt`; `preexec`
+  puts them back before the command runs, so a prompt you set yourself wins, and
+  `precmd` does it after an empty line.
+  **Your own theme — 3.5.0:** `custom_theme_set` adds `custom` to the theme
+  tables at run time. `CUSTOM="<base> <10 numbers>"` in `shell.conf` is checked
+  number by number. Typing colors come from the base unless the matching color
+  was changed, and never become red. `color_num` reads numbers, names and
+  `#rrggbb`. In the UI, `UI_LRFN` is called for ←→ so a screen can change the
+  highlighted row in place. Tests: `ci/helpers/prompt-parts.py`,
+  `t_shell_own_colors` in `ci/ui_tests.py`.
+  **VPN drop warning — 3.5.0:** `src/23-shell-tools.sh`. `rf_vpn` writes this
+  boot's id to `/run/user/<uid>/redforge-vpn` when it sees a VPN; no VPN while
+  the file holds the current id means it dropped. `vpnok` deletes the file. The
+  same logic exists for sh (tmux status, Starship) and PowerShell. A sudo root
+  shell reads the user's file but never writes it.
+  **Matching colors — 3.5.0:** extra `toolcolors`, same file.
+  `shell_toolcolors_pick` derives a few roles from the theme's typing colors
+  (never red), and `LS_COLORS`, `EZA_COLORS`, `FZF_DEFAULT_OPTS` and a bat theme
+  are written from them. In `RedForge.tmTheme`, `#NN000000` means terminal color
+  number NN. bat reads themes from a cache and refuses one made by another
+  version, so `rf_bat_sync` compares bat's path, date and size in each new
+  shell and rebuilds the cache after an update. Tests: `t_vpn`, `t_vpn_sh` and
+  `t_colors` in `ci/helpers/prompt-parts.py`.
+  **Examples in the previews — 3.5.0:** `preview_vpn_down`, `preview_compact`
+  (runs the real `rf_compact`) and `preview_toolcolors`, shown by the picker's
+  header for the highlighted row and by `shell styles`.
   **Source layout — 3.5.0:** edit `src/*.sh`, not `redforge`. `ci/build.sh`
   joins them in name order (the numbers) and the static tests fail when the two
   differ. The split is purely textual, so everything below about the single

@@ -55,12 +55,14 @@ EOF
       helpers) shell_helpers_code ;;
       zoxide)  echo 'command -v zoxide >/dev/null && eval "$(zoxide init bash)"' ;;
       eza)     shell_eza_code ;;
+      toolcolors) shell_toolcolors_code bash ;;
     esac
   done
-  if [[ " $SHELL_EXTRAS_ON " == *" helpers "* ]] || [ "$style" = hud ] || shell_engage_on; then shell_target_bash_code; fi
+  if shell_target_wanted; then shell_target_bash_code; fi
   shell_engage_on && shell_engage_code bash
   [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]] && shell_safehist_code bash
   if shell_engage_on || [[ " $SHELL_EXTRAS_ON " == *" safehist "* ]]; then shell_hist_bash_code; fi
+  shell_vpn_code
   if [ "$style" = starship ]; then
     cat <<'EOF'
 # Kali's ~/.bashrc uses PROMPT_COMMAND to rewrite itself, which would unhook Starship
@@ -72,16 +74,39 @@ EOF
     for n in FR US HO PA AC SY ER; do
       printf "RF_%s='\\\\[\\\\e[0;38;5;%sm\\\\]' RF_B%s='\\\\[\\\\e[0;1;38;5;%sm\\\\]'\n" "$n" "${RF_C[$i]}" "$n" "${RF_C[$i]}"; i=$((i + 1))
     done
-    echo "RF_ACN=${RF_C[4]} RF_PAN=${RF_C[3]} RF_ERN=${RF_C[6]} RF_ABG=${RF_C[7]} RF_AFG=${RF_C[8]} RF_BBG=${RF_C[9]}"
+    echo "RF_SHOW=' $(prompt_shown) ' RF_FRN=${RF_C[0]} RF_USN=${RF_C[1]} RF_ACN=${RF_C[4]} RF_PAN=${RF_C[3]} RF_ERN=${RF_C[6]} RF_ABG=${RF_C[7]} RF_AFG=${RF_C[8]} RF_BBG=${RF_C[9]}"
+    prompt_git_code
+    [ "$style" = report ] && echo "RF_WT='Terminal'" || echo "RF_WT='\\u@\\h: \\w'"
     cat <<'EOF'
+rf_on() { [[ $RF_SHOW == *" $1 "* ]]; }
+rf_parts() {   # RF_P = kind, color, text … — names as '$RF_VENV', never as text: bash would run a $(…) hidden in one
+  RF_P=()
+  if rf_on vpn; then
+    rf_vpn
+    if [[ -n $RF_VPN ]]; then RF_P+=(vpn US 'vpn $RF_VPN'); elif [[ -n $RF_VPN_LOST ]]; then RF_P+=(novpn BER '✘ vpn down'); fi
+  fi
+  rf_on client && [[ -n ${ENGAGEMENT:-} ]] && RF_P+=(client BAC "\$ENGAGEMENT${RF_REC_ON:+ ●}")
+  rf_on target && [[ -n ${TARGET:-} ]] && RF_P+=(target BER 'target $TARGET')
+  if rf_on git; then rf_git; [[ -n $RF_GIT ]] && RF_P+=(git AC '⎇ $RF_GIT'); fi
+  RF_VENV="${VIRTUAL_ENV:-}"; RF_VENV="${RF_VENV##*/}"
+  rf_on venv && [[ -n $RF_VENV ]] && RF_P+=(venv AC '$RF_VENV')
+  [[ -n $1 ]] && rf_on took && RF_P+=(took AC "$1")
+  return 0
+}
+rf_each() {   # <before> <after> [kind to skip] — add every part to PS1
+  local i c
+  for ((i = 0; i < ${#RF_P[@]}; i += 3)); do
+    [[ ${RF_P[i]} == "${3:-}" ]] && continue
+    c="RF_${RF_P[i+1]}"; PS1+="$1${!c}${RF_P[i+2]}$2"
+  done
+}
 RF_R='\[\e[0m\]' RF_CH='❯' RF_T0='' RF_HN='' RF_TITLE=''
 (( EUID )) || RF_CH='#'
-case "$TERM" in xterm*|rxvt*|alacritty|tmux*|screen*) RF_TITLE='\[\e]0;\u@\h: \w\a\]' ;; esac
-rf_tunip() { ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}'; }
+case "$TERM" in xterm*|rxvt*|alacritty|tmux*|screen*) RF_TITLE='\[\e]0;'"$RF_WT"'\a\]' ;; esac
 # Bash can't redraw a finished prompt line, so the time you pressed Enter goes to its right edge —
 # or on a line of its own when the command is too long, or its length isn't known.
 rf_stamp() {
-  [[ $TERM == dumb ]] && return
+  [[ $TERM == dumb ]] || ! rf_on clock && return
   local h p LC_ALL=C.UTF-8; h="$(HISTTIMEFORMAT='' history 1)"; p="${PS1@P}"; p="${p##*$'\n'}"
   while [[ $p == *$'\001'*$'\002'* ]]; do p="${p%%$'\001'*}${p#*$'\002'}"; done
   while [[ $p == *$'\e['*m* ]]; do p="${p%%$'\e['*}${p#*$'\e['*m}"; done
@@ -93,56 +118,63 @@ rf_stamp() {
 # ${x:$((assignment,0)):0} expands to nothing, but starts the timer in this shell
 PS0='${RF_HN:$((RF_T0=${EPOCHREALTIME/[.,]/},0)):0}$(rf_stamp)'
 rf_pl() {  # bg fg text — one powerline block
-  [[ -n $RF_PV ]] && PS1+="\[\e[0;48;5;$1;38;5;${RF_PV}m\]"
+  if [[ $RF_PV == "$1" ]]; then PS1+="\[\e[0;48;5;$1;38;5;${RF_FRN}m\]"
+  elif [[ -n $RF_PV ]]; then PS1+="\[\e[0;48;5;$1;38;5;${RF_PV}m\]"; fi
   PS1+="\[\e[0;1;48;5;$1;38;5;$2m\] $3 "; RF_PV=$1
 }
 rf_prompt() {
-  local rc=$? s=0 d='' v='' e='' RF_PV=''
+  local rc=$? s=0 d='' v='' i RF_PV=''
   if [[ -n $RF_T0 ]]; then s=$(( (${EPOCHREALTIME/[.,]/} - RF_T0) / 1000000 )); RF_T0=''; fi
   if   (( s >= 3600 )); then d="took $(( s / 3600 ))h$(( s % 3600 / 60 ))m"
   elif (( s >= 60 ));   then d="took $(( s / 60 ))m$(( s % 60 ))s"
   elif (( s >= 2 ));    then d="took ${s}s"; fi
   history -a
   RF_HN="$(HISTTIMEFORMAT='' history 1)"; read -r RF_HN _ <<<"$RF_HN"
-  # names go in as '$RF_VENV', never as text: bash would run a $(…) hidden in a folder name
-  RF_VENV="${VIRTUAL_ENV:-}"; RF_VENV="${RF_VENV##*/}"; [[ -n $RF_VENV ]] && v='$RF_VENV'
+  rf_on target && rf_target_sync
+  rf_parts "$d"
 EOF
     case "$style" in
       classic) cat <<'EOF'
-  [[ -n $v ]] && v="─$RF_BAC$v$RF_FR─" || v='──'
-  [[ -n $d ]] && e="-[$RF_AC$d$RF_FR]"
-  PS1="$RF_FR┌$v($RF_BUS\u$RF_SY💀$RF_BHO\h$RF_FR)-[$RF_PA\w$RF_FR]$e\n$RF_FR└─$RF_BFR"
+  rf_on venv && [[ -n $RF_VENV ]] && v="─$RF_BAC\$RF_VENV$RF_FR─" || v='──'
+  PS1="$RF_FR┌$v($RF_BUS\u$RF_SY💀$RF_BHO\h$RF_FR)-[$RF_PA\w$RF_FR]"
+  rf_each '-[' "$RF_FR]" venv
+  rf_on exit && (( rc )) && PS1+="-[$RF_ER✘ $rc$RF_FR]"
+  PS1+="\n$RF_FR└─$RF_BFR"
   (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
 EOF
       ;;
-      exegol) cat <<'EOF'
-  [[ -n $v ]] && v="$RF_AC($v) "
-  [[ -n $d ]] && e="$RF_AC$d "
-  PS1="$RF_AC[\D{%b %d, %Y - %H:%M:%S (%Z)}] "
+      exegol|report)
+        if [ "$style" = exegol ]; then cat <<'EOF'
+  PS1=''; rf_on clock && PS1="$RF_AC[\D{%b %d, %Y - %H:%M:%S (%Z)}] "
   (( EUID )) || PS1+="${RF_BER}root "
-  PS1+="$RF_BHO\h $v$e$RF_PA\w $RF_BFR"
-  (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
+  PS1+="$RF_BHO\h "
+EOF
+        else cat <<'EOF'
+  PS1=''; rf_on clock && PS1="$RF_AC[\D{%H:%M:%S}] "
+EOF
+        fi
+        cat <<'EOF'
+  for ((i = 0; i < ${#RF_P[@]}; i += 3)); do [[ ${RF_P[i]} != venv ]] || RF_P[i+2]='($RF_VENV)'; done
+  rf_each '' ' '
+  rf_on exit && (( rc )) && PS1+="$RF_ER✘ $rc "
+EOF
+        [ "$style" = exegol ] && echo '  PS1+="$RF_PA\w "'
+        cat <<'EOF'
+  (( EUID )) && PS1+="$RF_BFR\$" || PS1+="$RF_BER#"
 EOF
       ;;
       hud) cat <<'EOF'
-  rf_target_sync
-  RF_VPN="$(rf_tunip)"
-  PS1="$RF_FR┌─[$RF_AC\D{%H:%M:%S}$RF_FR]"
-  [[ -n $RF_VPN ]]      && PS1+="─[${RF_US}vpn \$RF_VPN$RF_FR]"
-  [[ -n ${ENGAGEMENT:-} ]] && PS1+="─[$RF_BAC\$ENGAGEMENT${RF_REC_ON:+ $RF_ER●}$RF_FR]"
-  [[ -n ${TARGET:-} ]]  && PS1+="─[${RF_BER}target \$TARGET$RF_FR]"
-  [[ -n $v ]]           && PS1+="─[$RF_AC$v$RF_FR]"
-  [[ -n $d ]]           && PS1+="─[$RF_AC$d$RF_FR]"
+  PS1="$RF_FR┌"; rf_on clock && PS1+="─[$RF_AC\D{%H:%M:%S}$RF_FR]"
+  rf_each '─[' "$RF_FR]"; [[ $PS1 == *┌ ]] && PS1+='─'
   PS1+="\n$RF_FR└─($RF_BUS\u$RF_SY💀$RF_BHO\h$RF_FR)─[$RF_PA\w$RF_FR]"
-  (( rc )) && PS1+="─[$RF_ER✘ $rc$RF_FR]"
+  rf_on exit && (( rc )) && PS1+="─[$RF_ER✘ $rc$RF_FR]"
   PS1+="─$RF_BFR"; (( EUID )) && PS1+='$' || PS1+="$RF_BER#"
 EOF
       ;;
       minimal) cat <<'EOF'
   PS1=''; (( EUID )) || PS1="${RF_BER}root "
-  (( rc ))    && PS1+="$RF_ER✘ $rc "
-  [[ -n $d ]] && PS1+="$RF_AC$d "
-  [[ -n $v ]] && PS1+="$RF_AC$v "
+  rf_on exit && (( rc )) && PS1+="$RF_ER✘ $rc "
+  rf_each '' ' '
   PS1+="$RF_BPA\w "
   (( rc )) && PS1+="$RF_ER$RF_CH" || PS1+="$RF_US$RF_CH"
 EOF
@@ -151,9 +183,17 @@ EOF
   PS1=''
   rf_pl "$RF_ABG" "$RF_AFG" '\u💀\h'
   rf_pl "$RF_BBG" "$RF_PAN" '\w'
-  [[ -n $v ]] && rf_pl "$RF_ACN" 16 "$v"
-  (( rc ))    && rf_pl "$RF_ERN" 231 "✘ $rc"
-  [[ -n $d ]] && rf_pl "$RF_BBG" "$RF_ACN" "$d"
+  for ((i = 0; i < ${#RF_P[@]}; i += 3)); do
+    case "${RF_P[i]}" in
+      client|venv) rf_pl "$RF_ACN" 16 "${RF_P[i+2]}" ;;
+      vpn)    rf_pl "$RF_BBG" "$RF_USN" "${RF_P[i+2]}" ;;
+      novpn)  rf_pl "$RF_ERN" 231 "${RF_P[i+2]}" ;;
+      target) rf_pl "$RF_BBG" "$RF_ERN" "${RF_P[i+2]}" ;;
+      git)    rf_pl "$RF_BBG" "$RF_ACN" "${RF_P[i+2]}" ;;
+    esac
+  done
+  rf_on exit && (( rc )) && rf_pl "$RF_ERN" 231 "✘ $rc"
+  rf_on took && [[ -n $d ]] && rf_pl "$RF_BBG" "$RF_ACN" "$d"
   PS1+="\[\e[0;38;5;${RF_PV}m\]\n"
   (( rc )) && PS1+="$RF_BER$RF_CH" || PS1+="$RF_BUS$RF_CH"
 EOF
@@ -218,7 +258,8 @@ RF_TMUX_OPTS=(status-interval status-style status-left status-left-length status
 shell_tmux_script() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/redforge/tmux-status.sh"; }
 shell_tmux_code() {
   rf_colors "$PROMPT_THEME"
-  local fr="colour${RF_C[0]}" pa="colour${RF_C[3]}" ac="colour${RF_C[4]}" abg="colour${RF_C[7]}" afg="colour${RF_C[8]}" bbg="colour${RF_C[9]}" s
+  local fr="colour${RF_C[0]}" pa="colour${RF_C[3]}" ac="colour${RF_C[4]}" abg="colour${RF_C[7]}" afg="colour${RF_C[8]}" bbg="colour${RF_C[9]}" s h
+  h="#[bg=$abg,fg=$afg,bold] #h "; [ "$PROMPT_STYLE" = report ] && h=""   # nothing about you in a screenshot
   s="$(shell_tmux_script)"; [[ $s == "$HOME/"* ]] && s="\~/${s#"$HOME"/}"   # survives a username change
   cat <<EOF
 # theme: $PROMPT_THEME   (change with: ./$APP_CMD shell)
@@ -230,7 +271,7 @@ set -g window-status-separator ""
 set -g window-status-format " #I:#W#F "
 set -g window-status-current-format "#[bg=$ac,fg=colour16,bold] #I:#W#F #[default]"
 set -g status-right-length 100
-set -g status-right "#(sh $s)#[fg=$ac] %H:%M #[bg=$abg,fg=$afg,bold] #h "
+set -g status-right "#(sh $s)#[fg=$ac] %H:%M $h"
 set -g pane-border-style "fg=colour240"
 set -g pane-active-border-style "fg=$fr"
 set -g message-style "bg=$abg,fg=$afg"
@@ -246,6 +287,12 @@ us=colour${RF_C[1]} ac=colour${RF_C[4]} er=colour${RF_C[6]}
 EOF
   cat <<'EOF'
 ip=$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(tun|wg)/ {split($4, s, "/"); print s[1]; exit}')
+EOF
+  shell_vpn_sh
+  cat <<'EOF'
+lost=
+if [ -n "$ip" ]; then [ "$s" = "$b" ] || { mkdir -p "${f%/*}" && echo "$b" > "$f"; } 2>/dev/null
+elif [ -n "$s" ] && [ "$s" = "$b" ]; then lost=1; fi
 f=/run/user/$(id -u); if [ -d "$f" ]; then f=$f/redforge-target; else f=$HOME/.cache/redforge-target; fi
 t=; [ -f "$f" ] && [ -r "$f" ] && t=$(head -n 1 "$f" | cut -c1-60)
 case "$t" in *[!][A-Za-z0-9_.:/%,-]*) t= ;; esac   # nothing tmux could read as a format
@@ -253,6 +300,7 @@ e="${f%target}engage"; n=; l=
 [ -f "$e" ] && [ -r "$e" ] && { n=$(sed -n 1p "$e" | cut -c1-40); l=$(sed -n 4p "$e"); }
 case "$n" in *[!A-Za-z0-9._-]*) n= ;; esac
 [ -n "$ip" ] && printf '#[fg=%s] vpn %s ' "$us" "$ip"
+[ -n "$lost" ] && printf '#[fg=%s,bold] ✘ vpn down#[nobold] ' "$er"
 if [ -n "$n" ]; then printf '#[fg=%s,bold] %s#[nobold] ' "$ac" "$n"; [ "$l" = yes ] && printf '#[fg=%s]● ' "$er"; fi
 [ -n "$t" ] && printf '#[fg=%s,bold] target %s #[nobold]' "$er" "$t"
 exit 0
@@ -298,10 +346,9 @@ function global:listen { param([int]$Port = 4444) if (Get-Command rlwrap -ErrorA
 EOF
   fi
   [[ " $SHELL_EXTRAS_ON " == *" zoxide "* ]] && echo 'if (Get-Command zoxide -ErrorAction Ignore) { Invoke-Expression (& { (zoxide init powershell | Out-String) }) }'
-  cat <<'EOF'
-function global:rf_tunip { foreach ($l in (& ip -4 -o addr show 2>$null)) { if ($l -match '^\d+:\s+(tun|wg)\S*\s+inet\s+([\d.]+)') { return $Matches[2] } } }
-EOF
-  if [ "$helpers" = true ] || [ "$style" = hud ] || shell_engage_on; then cat <<'EOF'
+  shell_toolcolors_on && shell_toolcolors_code pwsh
+  shell_vpn_pwsh_code
+  if shell_target_wanted; then cat <<'EOF'
 # $TARGET (and $env:TARGET) is shared by every open terminal (zsh, bash, PowerShell) until you log out
 $global:RF_TFile = "/run/user/$(& id -u)"
 $global:RF_TFile = if (Test-Path $RF_TFile) { "$RF_TFile/redforge-target" } else { "$HOME/.cache/redforge-target" }
@@ -343,11 +390,25 @@ EOF
     return 0
   fi
   echo "\$global:RF_C = @{ FR = ${RF_C[0]}; US = ${RF_C[1]}; HO = ${RF_C[2]}; PA = ${RF_C[3]}; AC = ${RF_C[4]}; SY = ${RF_C[5]}; ER = ${RF_C[6]}; ABG = ${RF_C[7]}; AFG = ${RF_C[8]}; BBG = ${RF_C[9]} }"
+  echo "\$global:RF_Show = -split '$(prompt_shown)'"
   cat <<'EOF'
+function global:rf_git {   # the branch, read without running git
+  $d = $PWD.ProviderPath
+  while ($d -and -not (Test-Path -LiteralPath "$d/.git")) { $d = [IO.Path]::GetDirectoryName($d) }
+  if (-not $d) { return }
+  try {
+    $g = "$d/.git"
+    if ([IO.File]::Exists($g)) { $p = [IO.File]::ReadAllLines($g)[0] -replace '^gitdir: ', ''; $g = if ($p.StartsWith('/')) { $p } else { "$d/$p" } }
+    $h = [IO.File]::ReadAllLines("$g/HEAD")[0]
+    $h = if ($h.StartsWith('ref: refs/heads/')) { $h.Substring(16) } else { $h.Substring(0, [Math]::Min(7, $h.Length)) }
+    $h = $h -replace '[^A-Za-z0-9._/-]', '?'; $h.Substring(0, [Math]::Min(40, $h.Length))
+  } catch { }
+}
 $global:RF_Stamp = $false; $global:RF_Rc = 0; $global:RF_Dur = ''; $global:RF_Last = -1; $global:RF_Fits = $false
 function global:rf_c($Name, $Text, [switch]$Bold) { "`e[0;$(if ($Bold) { '1;' })38;5;$($global:RF_C[$Name])m$Text" }
 function global:rf_pl($Bg, $Fg, $Text) {
-  $o = ''; if ($null -ne $global:RF_Prev) { $o = "`e[0;48;5;${Bg};38;5;$($global:RF_Prev)m`u{e0b0}" }
+  $o = ''; if ($Bg -eq $global:RF_Prev) { $o = "`e[0;48;5;${Bg};38;5;$($global:RF_C.FR)m`u{e0b1}" }
+  elseif ($null -ne $global:RF_Prev) { $o = "`e[0;48;5;${Bg};38;5;$($global:RF_Prev)m`u{e0b0}" }
   $global:RF_Prev = $Bg; "$o`e[0;1;48;5;${Bg};38;5;${Fg}m $Text "
 }
 function global:prompt {
@@ -370,45 +431,70 @@ function global:prompt {
   $p = $PWD.Path; if ($p -ceq $HOME) { $p = '~' } elseif ($p.StartsWith("$HOME/")) { $p = '~' + $p.Substring($HOME.Length) }
   $v = if ($env:VIRTUAL_ENV) { Split-Path $env:VIRTUAL_ENV -Leaf } else { '' }
   $ch = if ($root) { '#' } else { '❯' }
+  $show = $global:RF_Show; $parts = @()   # kind, color, text
+  if ('vpn' -in $show -and -not $global:RF_Stamp) { rf_vpn }
+  if ('vpn' -in $show -and $global:RF_Vpn) { $parts += , @('vpn', 'US', "vpn $($global:RF_Vpn)") }
+  elseif ('vpn' -in $show -and $global:RF_VpnLost) { $parts += , @('novpn', 'ER', '✘ vpn down') }
+  if ('client' -in $show -and $env:ENGAGEMENT) { $parts += , @('client', 'AC', $env:ENGAGEMENT) }
+  if ('target' -in $show -and $env:TARGET) { $parts += , @('target', 'ER', "target $env:TARGET") }
+  if ('git' -in $show) { $g = rf_git; if ($g) { $parts += , @('git', 'AC', "⎇ $g") } }
+  if ('venv' -notin $show) { $v = '' }
+  if ($v) { $parts += , @('venv', 'AC', $v) }
+  if ('took' -notin $show) { $d = '' }
+  if ($d) { $parts += , @('took', 'AC', $d) }
+  $fail = if ('exit' -in $show) { $rc } else { 0 }
+  if ('clock' -notin $show) { $st = '' }
+  $title = "PS ${u}@${m}: $p"
 EOF
   case "$style" in
     classic) cat <<'EOF'
   $o = (rf_c FR '┌') + $(if ($v) { (rf_c FR '─') + (rf_c AC $v -Bold) + (rf_c FR '─') } else { '──' }) + '(' + (rf_c US $u -Bold) + (rf_c SY '💀') + (rf_c HO $m -Bold) + (rf_c FR ')-[') + (rf_c PA $p) + (rf_c FR ']')
-  if ($d)  { $o += '-[' + (rf_c AC $d) + (rf_c FR ']') }
+  foreach ($x in $parts) { if ($x[0] -ne 'venv') { $o += '-[' + (rf_c $x[1] $x[2]) + (rf_c FR ']') } }
+  if ($fail) { $o += '-[' + (rf_c ER "✘ $fail") + (rf_c FR ']') }
   if ($st) { $o += '-[' + (rf_c AC $st) + (rf_c FR ']') }
   $o += "`n" + (rf_c FR '└─') + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
 EOF
     ;;
-    exegol) cat <<'EOF'
-  $o = (rf_c AC "[$($now.ToString('MMM dd, yyyy - HH:mm:ss')) ($global:RF_Zone)] ") + $(if ($root) { rf_c ER 'root ' -Bold }) + (rf_c HO "$m " -Bold)
-  if ($v) { $o += rf_c AC "($v) " }
-  if ($d) { $o += rf_c AC "$d " }
-  $o += (rf_c PA "$p ") + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
+    exegol|report)
+      if [ "$style" = exegol ]; then cat <<'EOF'
+  $o = $(if ('clock' -in $show) { rf_c AC "[$($now.ToString('MMM dd, yyyy - HH:mm:ss')) ($global:RF_Zone)] " }) + $(if ($root) { rf_c ER 'root ' -Bold }) + (rf_c HO "$m " -Bold)
+EOF
+      else cat <<'EOF'
+  $title = 'Terminal'
+  $o = "$(if ('clock' -in $show) { rf_c AC "[$($now.ToString('HH:mm:ss'))] " })"
+EOF
+      fi
+      cat <<'EOF'
+  foreach ($x in $parts) { $o += rf_c $x[1] $(if ($x[0] -eq 'venv') { "($($x[2])) " } else { "$($x[2]) " }) }
+  if ($fail) { $o += rf_c ER "✘ $fail " }
+EOF
+      [ "$style" = exegol ] && echo '  $o += rf_c PA "$p "'
+      cat <<'EOF'
+  $o += $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
 EOF
     ;;
     hud) cat <<'EOF'
-  $o = (rf_c FR '┌─[') + (rf_c AC $now.ToString('HH:mm:ss')) + (rf_c FR ']')
-  if (-not $global:RF_Stamp) { $global:RF_Vpn = rf_tunip }
-  if ($global:RF_Vpn) { $o += '─[' + (rf_c US "vpn $($global:RF_Vpn)") + (rf_c FR ']') }
-  if ($env:ENGAGEMENT) { $o += '─[' + (rf_c AC $env:ENGAGEMENT -Bold) + (rf_c FR ']') }
-  if ($env:TARGET)    { $o += '─[' + (rf_c ER "target $env:TARGET" -Bold) + (rf_c FR ']') }
-  if ($v) { $o += '─[' + (rf_c AC $v) + (rf_c FR ']') }
-  if ($d) { $o += '─[' + (rf_c AC $d) + (rf_c FR ']') }
+  $o = (rf_c FR '┌') + $(if ('clock' -in $show) { '─[' + (rf_c AC $now.ToString('HH:mm:ss')) + (rf_c FR ']') })
+  foreach ($x in $parts) { $o += '─[' + (rf_c $x[1] $x[2] -Bold:($x[0] -in 'client', 'target')) + (rf_c FR ']') }
+  if ($o.EndsWith('┌')) { $o += '─' }
   $o += "`n" + (rf_c FR '└─(') + (rf_c US $u -Bold) + (rf_c SY '💀') + (rf_c HO $m -Bold) + (rf_c FR ')─[') + (rf_c PA $p) + (rf_c FR ']')
-  if ($rc) { $o += '─[' + (rf_c ER "✘ $rc") + (rf_c FR ']') }
+  if ($fail) { $o += '─[' + (rf_c ER "✘ $fail") + (rf_c FR ']') }
   $o += '─' + $(if ($root) { rf_c ER 'PS#' -Bold } else { rf_c FR 'PS>' -Bold })
 EOF
     ;;
     minimal) cat <<'EOF'
-  $o = $(if ($st) { rf_c AC "$st " }) + $(if ($root) { rf_c ER 'root ' -Bold }) + $(if ($rc) { rf_c ER "✘ $rc " }) + $(if ($d) { rf_c AC "$d " }) + $(if ($v) { rf_c AC "$v " })
+  $o = $(if ($st) { rf_c AC "$st " }) + $(if ($root) { rf_c ER 'root ' -Bold }) + $(if ($fail) { rf_c ER "✘ $fail " })
+  foreach ($x in $parts) { $o += rf_c $x[1] "$($x[2]) " }
   $o += (rf_c FR 'PS ') + (rf_c PA "$p " -Bold) + $(if ($rc) { rf_c ER $ch } else { rf_c US $ch })
 EOF
     ;;
     powerline) cat <<'EOF'
   $c = $global:RF_C; $global:RF_Prev = $null
   $o = (rf_pl $c.ABG $c.AFG "$u💀$m") + (rf_pl $c.BBG $c.PA $p)
-  if ($v)  { $o += rf_pl $c.AC 16 $v }
-  if ($rc) { $o += rf_pl $c.ER 231 "✘ $rc" }
+  foreach ($x in $parts) {
+    if ($x[0] -in 'client', 'venv') { $o += rf_pl $c.AC 16 $x[2] } elseif ($x[0] -eq 'novpn') { $o += rf_pl $c.ER 231 $x[2] } elseif ($x[0] -ne 'took') { $o += rf_pl $c.BBG $c[$x[1]] $x[2] }
+  }
+  if ($fail) { $o += rf_pl $c.ER 231 "✘ $fail" }
   if ($d)  { $o += rf_pl $c.BBG $c.AC $d }
   if ($st) { $o += rf_pl $c.BBG $c.PA $st }
   $o += "`e[0;38;5;$($global:RF_Prev)m`u{e0b0}`n" + (rf_c FR 'PS ') + $(if ($rc) { rf_c ER $ch -Bold } else { rf_c US $ch -Bold })
@@ -420,7 +506,7 @@ EOF
   $w = 80; try { $w = [Console]::WindowWidth } catch { }
   $global:RF_Fits = -not (($o -replace '\e\[[\d;]*m', '') -split "`n" | Where-Object { $_.Length + 14 -ge $w })
   $global:LASTEXITCODE = $code
-  "`e]0;PS ${u}@${m}: $p`a$o`e[0m "
+  "`e]0;$title`a$o`e[0m "
 }
 EOF
   [ "$style" = exegol ] && echo '$global:RF_Zone = (& date +%Z)'
@@ -502,7 +588,7 @@ shell_also_apply() {
 
 shell_pick_also() {
   local t on st i got=""
-  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="4/4  Same look in…"
+  ui_reset; UI_HDRFN=ui_header_prompt_preview; UI_PICKER=""; UI_TITLE="5/5  Same look in…"
   _RF_PV_STYLE="$PROMPT_STYLE"; _RF_PV_THEME="$PROMPT_THEME"
   for t in "${SHELL_ALSO_ALL[@]}"; do
     st=""; command -v "${SHELL_ALSO_CMD[$t]}" >/dev/null 2>&1 || st="will be installed"

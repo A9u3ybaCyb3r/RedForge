@@ -492,6 +492,33 @@ else it asks which command or file the tool adds (`--check`).
   `settarget --here <ip>` changes one terminal only, `unsettarget` clears it.
   It's forgotten when you log out or reboot, so an old target can't slip into
   a new job.
+- **More room on the screen** (extra `compact`, zsh). When you press Enter the
+  prompt above your command shrinks to the time and `❯`. Only the prompt you're
+  typing at is drawn in full. If the previous command failed or was slow, that
+  stays under its output (as long as your prompt shows those parts):
+
+  ```
+  17:40:02 ❯ nmap -sV 10.10.10.5
+  …output…
+  ✘ 1 took 42s
+  17:41:10 ❯ settarget 10.10.10.6
+  ```
+
+  The folder isn't kept on the short line; `engage transcript` has it for every
+  command.
+- **Know when the VPN drops.** If the prompt shows your VPN IP, the address
+  turns into a red `✘ vpn down` when the VPN goes away, in every terminal and
+  in the tmux bar, until it's back. Disconnected on purpose? `vpnok` clears it.
+  - The prompt is checked when it's drawn, so you see the warning at your next
+    prompt. The tmux bar checks every 5 seconds, also while a scan runs.
+  - It notices that the VPN's network interface or address is gone. A tunnel
+    that is still there but no longer passes traffic looks fine to it.
+  - With two VPNs up you're only warned when both are gone.
+- **Matching colors** (extra `toolcolors`). Folders, links, programs and
+  archives in `ls` and `eza`, the Tab menu, fzf's Ctrl+R window and bat's
+  highlighting use your theme and change with it. Private keys, `.kdbx`,
+  `.ccache`, `.kirbi`, `.ovpn` and similar files are bold and underlined. It
+  replaces your own `LS_COLORS`; fzf options you set yourself stay.
 - **Root looks like root.** Say yes to the question after `shell` (or use
   `--root`) and `sudo -s` gets your style with a red user and frame. It follows
   later style changes; `--no-root` stops that.
@@ -565,7 +592,7 @@ new version comes from this repository's main branch over HTTPS.
 `./redforge shell` always sets up zsh with **zsh-autosuggestions** (ghost-text
 from your history), **zsh-syntax-highlighting**, **fzf** (Ctrl+R history,
 Ctrl+T files) and **tuned history** (50k entries, shared, deduped). Then it
-opens a three-step arrow-key picker. Every screen shows a **live preview**
+opens a five-step arrow-key picker. Every screen shows a **live preview**
 rendered by zsh itself, so what you see is exactly what your terminal will
 draw — once for a normal prompt, once with a venv active, the last command
 failed, a VPN up and a target set:
@@ -579,6 +606,7 @@ failed, a VPN up and a target set:
    | `hud` | `┌─[21:05:12]─[vpn 10.10.14.7]─[target 10.129.2.5]─[.venv]` / `└─(you💀host)─[~/path]─[✘ 1]─$` |
    | `minimal` | `~/path ❯` … `✘ 1 host 21:05` on the right |
    | `powerline` | solid segments `user💀host  path  venv  ✘ 1` in the theme's colors (arrows need a Powerline font — Fira Code and Hack have them; otherwise RedForge installs `fonts-powerline`) |
+   | `report` | `[21:05:12] target 10.129.2.5 $` — for screenshots: no username, hostname, folder or skull, and a neutral window title |
    | `starship` | [Starship](https://starship.rs) from apt: in any RedForge theme (generated config: user💀host, path, git, venv, duration, status, time) or one of Starship's own presets (tokyo-night, gruvbox-rainbow, pastel-powerline, catppuccin-powerline, bracketed-segments, plain-text-symbols, no-nerd-font) |
 
 2. **Color theme** — high-contrast palettes for a dark terminal:
@@ -598,6 +626,14 @@ failed, a VPN up and a target set:
    With Starship this screen lists the RedForge themes first, then Starship's
    own presets.
 
+   **Your own colors.** The last entry, *Make your own colors…*, starts from the
+   theme you're using. ←→ changes the highlighted color while the preview
+   follows; Enter shows all colors, or lets you type a number (0-255) or a web
+   color like `#ff8800`, which becomes the nearest of the terminal's 256 colors.
+   It's saved as the theme `custom`, stays there when you switch to another
+   theme, and is part of `export`. Commands you type never turn red, even if you
+   pick red: red always means a typo.
+
    **Typing colors (Kali's style).** Each theme also sets
    zsh-syntax-highlighting and the autosuggestion "shadow", following Kali's
    own pattern: a known command and its flags in one color, paths that exist
@@ -611,7 +647,16 @@ failed, a VPN up and a target set:
    appears dimmed after the cursor (→ or End accepts it). Flags are colored
    by shape (`-x`, `--xyz`), not checked against the tool. The previews show
    a typed command in these colors.
-3. **Extras** (checkboxes):
+3. **What the prompt shows** (checkboxes, with the preview changing as you tick):
+   client, target, VPN IP, git branch, Python venv, duration, exit code and the
+   time you pressed Enter. Every style starts with its own defaults; any style
+   can show any part, so Powerline can have your target and VPN IP too.
+   - The client needs the `engage` extra; the target needs nothing else.
+   - The git branch is read from the `.git` folder without running git, so a
+     repository you don't trust can't use its config to run something.
+   - Starship's own presets decide for themselves, so this screen is skipped
+     for them.
+4. **Extras** (checkboxes):
    - **helpers** (on by default) — `myip`, `tunip`, `settarget`/`unsettarget`
      (`$TARGET` in every open terminal, shown by the HUD prompt), `serve [port]` (web server here),
      `listen [port]` (rlwrap + nc listener)
@@ -621,7 +666,12 @@ failed, a VPN up and a target set:
      code of every command (sync stays off unless you register)
    - **engage** — `engage acme` sets folder, target and domain for a client in
      every terminal, and can record them
+   - **compact** — old prompts shrink to one short line (zsh). See below
+   - **toolcolors** — `ls`, `eza`, the Tab menu, fzf and bat in your theme's colors
    - **safehist** — commands with passwords, hashes or tokens aren't saved to history
+
+   Highlight *Compact history* or *Matching colors* to see an example of it in
+   the preview, in your theme.
 
    If your distro's repos don't have zoxide, eza or atuin (Kali has currently
    dropped atuin), RedForge says so and skips that extra.
@@ -634,6 +684,10 @@ screen goes back one step.
 ./redforge shell styles                # every style and theme, rendered, nothing changed
                                        # (menu: SYSTEM & MORE → Preview all styles and themes)
 ./redforge shell --style hud --theme tokyo-night --extras helpers,zoxide
+./redforge shell --show client,target,vpn,git,venv,took,exit,clock   # what the prompt shows (or none, default)
+./redforge shell --colors frame=33,accent=#ff8800    # your own theme, on top of the one in use
+./redforge shell --extras helpers,eza,toolcolors    # ls, fzf and bat in your theme's colors
+./redforge shell --style report        # clean prompt for report screenshots
 ./redforge shell --extras helpers,engage,safehist     # add the engagement tools, keep your style
 ./redforge shell --style starship --theme matrix      # Starship in a RedForge theme
 ./redforge shell --style starship --preset gruvbox-rainbow

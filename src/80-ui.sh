@@ -7,10 +7,10 @@ PLAIN_UI=false
 ui_interactive() { [ "$PLAIN_UI" != true ] && [ -z "${NO_TUI:-}" ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; }
 
 UI_KIND=(); UI_LBL=(); UI_VAL=(); UI_DESC=(); UI_RP=(); UI_RC=(); UI_SEL=(); UI_NOALL=()
-UI_N=0; UI_CUR=0; UI_TOP=0; UI_START=""; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""
+UI_N=0; UI_CUR=0; UI_TOP=0; UI_START=""; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""; UI_LRFN=""
 UI_RET=cancel; UI_PICK=-1; UI_ACTIVE=""; KEY=""; TS_COUNT=0; TOOLSET_CUSTOM=false
 
-ui_reset() { UI_KIND=(); UI_LBL=(); UI_VAL=(); UI_DESC=(); UI_RP=(); UI_RC=(); UI_SEL=(); UI_NOALL=(); UI_N=0; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""; }
+ui_reset() { UI_KIND=(); UI_LBL=(); UI_VAL=(); UI_DESC=(); UI_RP=(); UI_RC=(); UI_SEL=(); UI_NOALL=(); UI_N=0; UI_TITLE=""; UI_HINT=""; UI_MODE=single; UI_KEYS=""; UI_HDRFN=""; UI_LRFN=""; }
 ui_head() { UI_KIND+=(h); UI_LBL+=("$1"); UI_VAL+=(""); UI_DESC+=(""); UI_RP+=(""); UI_RC+=(""); UI_SEL+=(0); UI_NOALL+=(0); UI_N=$((UI_N + 1)); }
 # ui_item <label> <value> [description] [right-text] [right-color] [selected 0/1] [exclude-from-select-all 0/1]
 ui_item() { UI_KIND+=(i); UI_LBL+=("$1"); UI_VAL+=("$2"); UI_DESC+=("${3:-}"); UI_RP+=("${4:-}"); UI_RC+=("${5:-}"); UI_SEL+=("${6:-0}"); UI_NOALL+=("${7:-0}"); UI_N=$((UI_N + 1)); }
@@ -135,7 +135,9 @@ ui_run() {
       eof) UI_RET=eof; break ;;
       esc) UI_RET=cancel; break ;;
       space) if [ "$UI_MODE" = multi ]; then [ "${UI_SEL[$UI_CUR]}" = 1 ] && UI_SEL[$UI_CUR]=0 || UI_SEL[$UI_CUR]=1; ui_step 1 0 || true; fi ;;
-      none|left|right|bs) ;;
+      left)  [ -z "$UI_LRFN" ] || "$UI_LRFN" -1 ;;   # a screen where ←→ changes the highlighted row
+      right) [ -z "$UI_LRFN" ] || "$UI_LRFN" 1 ;;
+      none|bs) ;;
       *)
         # 1) an extra key the caller wants back  2) multi-select helpers  3) vi keys / q
         if [ -n "$UI_KEYS" ] && [[ "$UI_KEYS" == *"$KEY"* ]]; then UI_RET=key; UI_PICK=$UI_CUR; break; fi

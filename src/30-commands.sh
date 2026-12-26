@@ -52,11 +52,17 @@ ${CYAN}SHELL${NC}
                               (zsh, autosuggestions, syntax highlighting, fzf and history always)
   shell styles                Show every prompt style and color theme, rendered
   shell --style S --theme T --extras a,b
-                              Same without the picker. Styles: classic exegol hud minimal powerline starship
+                              Same without the picker. Styles: classic exegol hud minimal powerline report starship
                               Themes: kali-red matrix red-team blue-team purple-team cyberpunk blood ghost dracula tokyo-night
                               Starship: --theme <theme> (RedForge colors) or --preset tokyo-night|gruvbox-rainbow|...
-                              Extras: helpers zoxide eza atuin engage safehist (or none)
+                              --colors frame=33,user=#ff8800: your own theme, on top of the one in use (saved as 'custom')
+                                Parts: frame user host path accent skull error block blocktext block2
+                              --show client,target,vpn,git,venv,took,exit,clock: what the prompt shows (or none, default)
+                                vpn turns into a red 'vpn down' when it drops; 'vpnok' clears that
+                              Extras: helpers zoxide eza atuin engage safehist compact toolcolors (or none)
                               engage: 'engage <client>' sets folder, target and domain, and can record terminals
+                              compact: old prompts shrink to one short line (zsh)
+                              toolcolors: ls, fzf and bat in your theme's colors
                               safehist: commands with passwords, hashes or tokens stay out of the history file
                               --also bash,tmux,pwsh: the same look there too (or none)
                               --root: the same look for root's shell (sudo -s), with a red user

@@ -217,6 +217,10 @@ PY
   assert_lacks "shell styles has no runtime errors" "$BAD_PATTERN"
   assert_has   "shell styles renders the classic frame" '┌──\(.*💀'
   assert_has   "shell styles renders the HUD with VPN IP and target" 'vpn 10\.10\.14\.7.*target 10\.129\.2\.5'
+  assert_has   "shell styles renders Report without user, host or folder" '\[[0-9:]{8}\].*target 10\.129\.2\.5.*[$#].*sudo'
+  assert_has   "shell styles shows a VPN drop" '✘ vpn down'
+  assert_has   "shell styles shows compact history" '[0-9:]{8} [❯#] nmap -sV'
+  assert_has   "shell styles shows the matching colors" 'loot/ +scan\.sh +notes\.txt +backup\.zip'
   assert_has   "shell styles lists the color themes" 'matrix +Green on black'
   # red is reserved for errors while typing: no theme may color commands, flags or separators red
   local hl_red
@@ -226,6 +230,7 @@ PY
   [ -z "$hl_red" ] && ok "no theme types commands, flags or separators in red (red = error)" || nok "typing colors use red outside errors" "$hl_red"
   OUT="$(rf shell --style bogus)"; assert_has "shell rejects an unknown style" 'Unknown style'
   OUT="$(rf shell --theme bogus)"; assert_has "shell rejects an unknown theme" 'Unknown theme'
+  OUT="$(rf shell --show target,bogus)"; assert_has "shell rejects an unknown part" "Unknown part 'bogus'"
   OUT="$(rf shell --extras bogus)"; assert_has "shell rejects an unknown extra" 'Unknown extra'
 
   section "custom tools (add-tool)"
@@ -486,16 +491,16 @@ shell_tests() {
   local l p
   for p in zsh fzf python3; do command -v "$p" >/dev/null 2>&1 || { skip "$p not installed"; return; }; done
   dpkg -s zsh-autosuggestions zsh-syntax-highlighting >/dev/null 2>&1 || { skip "zsh plugins not installed"; return; }
-  # three independent files, each with its own throw-away homes: run together, report in order
+  # four independent files, each with its own throw-away homes: run together, report in order
   local d f; d="$(mktemp -d)"
-  for f in shell-live shell-more-live engage-live; do
+  for f in shell-live shell-more-live engage-live prompt-parts; do
     [ "$f" = shell-live ] || command -v tmux >/dev/null 2>&1 || { echo "SKIP $f.py: tmux not installed" > "$d/$f"; continue; }
     { python3 -B -I "ci/helpers/$f.py" "$RF" 2>&1 | grep . || echo "FAIL $f.py printed nothing"; } > "$d/$f" &
     [ -z "${RF_SHELL_SEQ:-}" ] || wait
   done
   wait
-  for f in shell-live shell-more-live engage-live; do
-    case "$f" in shell-more-live) section "the same look in Bash, tmux and PowerShell" ;; engage-live) section "engagements, recording and safe history" ;; esac
+  for f in shell-live shell-more-live engage-live prompt-parts; do
+    case "$f" in prompt-parts) section "what the prompt shows" ;; shell-more-live) section "the same look in Bash, tmux and PowerShell" ;; engage-live) section "engagements, recording and safe history" ;; esac
     # a crash prints a traceback, not PASS/FAIL lines: that's a failure too
     while read -r l; do case "$l" in PASS*) ok "${l#PASS }" ;; FAIL*) nok "${l#FAIL }" ;; SKIP*) skip "${l#SKIP }" ;; *Error*) nok "$f.py crashed" "$l" ;; esac
     done < "$d/$f"
